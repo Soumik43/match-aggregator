@@ -99,3 +99,57 @@ Caveats:
 - The reviewer's restart test is a process restart, which this survives in every setup above. Power-loss durability is a production property.
 
 Cost: one fsync per commit is the first throughput limit. If it ever matters, the next step is group commit (several webhooks in one transaction, one fsync, acks after it), not dropping to `NORMAL`.
+
+## Data model
+
+### `match_map`: provider match id to client match id
+
+Each provider names the match its own way, and nothing in the payloads links the two names. `match_map` records that link:
+
+| provider | provider_match_id | match_id |
+|---|---|---|
+| `provider-a` | `a-match-1001` | `match-1001` |
+| `provider-b` | `b-match-1001` | `match-1001` |
+
+- The key is `(provider, provider_match_id)`, so two providers that happen to reuse the same id string for different matches stay distinct.
+- Every incoming message is looked up by `(provider, providerMatchId)` before anything is written. With no row, the message is rejected with a `4xx` instead of creating a match nobody configured.
+- The rows are seed data inserted at startup, which the spec allows. There is no API to add matches.
+- `match_map` doubles as the list of known matches. `GET /matches` and the unknown-match check both read it, so there is no separate `matches` table.
+
+### Tables
+
+| Table | One row per | Key | Holds |
+|---|---|---|---|
+| `match_map` | provider match | `(provider, provider_match_id)` | client `match_id` |
+| `snapshots` | match and provider | `(match_id, provider)` | latest applied `seq`, `rev`, `status`, `innings`, `runs`, `wickets`, `overs` |
+| `commentary` | match, provider and ball | `(match_id, provider, ball_id)`, plus an index on `(match_id, provider, seq)` | newest applied `rev`, `seq`, `innings`, `over_no`, `ball_no`, `text` |
+| `deliveries` | processed push delivery | `(provider, delivery_id)` | arrival time |
+
+- **Providers are stored side by side.** Every row carries `provider`, so A and B never overwrite each other. Which one clients see is decided at read time, so changing the precedence rule touches no stored data.
+- **Times.** `source_time` holds `occurredAt` or `asOf` exactly as sent; it is returned to clients and never compared. `received_at` is our own clock, for reasoning about lag.
+- **`overs` is text,** stored and returned unchanged.
+- **Schema and seed** live in one embedded `schema.sql`, run at startup with `CREATE TABLE IF NOT EXISTS` and `INSERT OR IGNORE`. There is no migration tool.
+
+### Snapshots: latest only
+
+One row per provider per match, replaced only by a strictly newer `(seq, rev)`. History is not kept, because the read API only needs the current scoreboard. An append-only snapshot history would allow auditing and replaying long chains of corrections; that is left as a described extension.
+
+### Storing and finding commentary
+
+Commentary needs two lookups: find a ball by `ballId` to apply a correction, and list balls in `sequence` order.
+
+- **Option A:** an in-memory slice sorted by sequence, with binary search. Finding is O(log n), but inserting a late ball mid-list is O(n), and there is no lookup by `ballId`.
+- **Option B:** add a map keyed by `ballId`. Corrections are O(1) to find, but a map has no order, so two structures must be kept in sync.
+- **Chosen: the database.** A primary key on `(match_id, provider, ball_id)` and an index on `(match_id, provider, seq)` give both lookups out of the box (B-tree, O(log n), n around 500 per match). `match_id` is part of the key because a `ballId` like `inn1-12.4` is only unique within one match. Unlike either in-memory option, it also survives a restart.
+
+The database index is the built-in answer to the map-versus-binary-search question. The first real bottleneck is the durable write, not the lookup.
+
+A higher revision replaces every field of the row (`text`, `seq`, `innings`, `over_no`, `ball_no`), since the newest revision is the provider's latest statement about that ball. An equal or lower revision changes nothing.
+
+### Deliveries
+
+The snapshot and revision rules already make a replayed message harmless. They miss one case: the same `deliveryId` arriving with a different body, for example a provider bug that resends `d2` carrying snapshot `(5, 1)`. The tuple rules would apply it, but the spec says a repeated `deliveryId` must leave state unchanged. Recording each `(provider, deliveryId)` guarantees that.
+
+The delivery row and the data it carries are written in one transaction. Otherwise a crash between the two would record the delivery without its data, and the provider's retry would then be dropped as a duplicate.
+
+The raw payload is not stored. Nothing would read it, and the spec asks for a common model.

@@ -1,6 +1,7 @@
 package mock
 
 import (
+	"bytes"
 	_ "embed"
 	"encoding/json"
 	"net/http"
@@ -30,7 +31,20 @@ func PollScenario() []PollStep {
 	if err := json.Unmarshal(pollJSON, &steps); err != nil {
 		panic("poll.json: " + err.Error()) // embedded at build time, so this is a programming error
 	}
+	for i := range steps {
+		steps[i].Score.Body = compact(steps[i].Score.Body)
+		steps[i].Commentary.Body = compact(steps[i].Commentary.Body)
+	}
 	return steps
+}
+
+// compact drops the fixture file's indentation, so responses look like a real provider's.
+func compact(body json.RawMessage) json.RawMessage {
+	var b bytes.Buffer
+	if json.Compact(&b, body) != nil {
+		return body
+	}
+	return b.Bytes()
 }
 
 // PollServer serves Provider B's endpoints from the current step, which only moves when told to.

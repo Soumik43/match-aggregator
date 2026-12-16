@@ -2,6 +2,22 @@
 
 A backend that ingests one live cricket match from a push provider (A) and a polling provider (B), stores what both send in one database, and serves one read API to clients.
 
+## Summary
+
+| Topic | Decision |
+|---|---|
+| Database | SQLite with a pure-Go driver, WAL and `synchronous=FULL`: one process, one file, no server, and a `200` means the data is on disk. Postgres is the path to several machines. [Details](#database) |
+| Data model | Each provider's latest snapshot and per-ball commentary, stored side by side and keyed through a seeded `match_map` from provider ids to `match-1001`. Processed push deliveries are recorded. [Details](#data-model) |
+| Concurrency | Every rule is one conditional upsert (`WHERE (seq, rev) > stored`), so it holds for any number of writers. One writer connection with `BEGIN IMMEDIATE`, and a `query_only` reader pool. [Details](#concurrency) |
+| Idempotency | A repeated `deliveryId` changes nothing. Older or equal tuples and revisions match 0 rows. A late ball is a plain insert, ordered by `seq` at read time. [Details](#idempotency-case-by-case) |
+| Push vs poll | Push commits, then answers `200`; anything else means the provider resends. Poll runs every 2 s, score and commentary independently, and any error writes nothing. [Push](#push-path), [poll](#poll-path), [compared](#push-and-poll-compared) |
+| Precedence | The configured primary (A) serves score and commentary whenever it has any data, otherwise B does. Never mixed; every response names its `source`. [Details](#provider-precedence-and-conflicts) |
+| Failure recovery | A crash before the commit means the provider resends; after it, the resend is a duplicate. Provider errors leave the last good state in place. [Details](#failure-recovery) |
+| Caching | None: reads are index lookups that take microseconds. For heavy reads: ETags, a 1 s CDN, a write-through shared cache guarded by a version, then push to clients. [Details](#caching) |
+| First bottleneck | One WAL fsync per commit, under SQLite's single write lock. [Details](#first-bottleneck) |
+| Hundreds of matches | Group commit, then one SQLite file per match, then Postgres; reads through the caching steps. [Details](#scaling-to-hundreds-of-live-matches) |
+| Single process | Runs as one process, as the spec allows. Correctness does not depend on it, because the rules live in SQL, but the SQLite file must not be shared across machines. [Assumptions](#assumptions) |
+
 ## System shape
 
 Three programs in one Go module, `github.com/soumik43/match-aggregator`:
@@ -55,7 +71,7 @@ A SQLite file is safe across processes on one machine, but not across machines. 
 
 Driver: `modernc.org/sqlite`, written purely in Go. The Docker build then needs no C compiler, unlike `mattn/go-sqlite3`, which needs CGO. It is somewhat slower, which does not matter at about 500 balls per match.
 
-Set on every connection through the connection string, since `synchronous` and `busy_timeout` apply per connection (only `journal_mode=WAL` is stored in the file):
+Set through the connection string. `synchronous` and `busy_timeout` apply per connection, so every connection sets them; `journal_mode=WAL` is stored in the file, so the writer sets it once:
 
 ```sql
 PRAGMA journal_mode = WAL;
@@ -228,7 +244,7 @@ Nothing is written before step 4, so a rejected message never touches the databa
 | Response | Meaning | Provider should |
 |---|---|---|
 | `200` | Durably stored, now or on an earlier delivery | Move on |
-| `400` | Malformed or invalid: bad JSON, missing `deliveryId`, wrong `provider`, neither `snapshot` nor `commentary`, bad field values. Nothing stored. | Not retry; the payload needs fixing |
+| `400` | Malformed or invalid: bad JSON, missing `deliveryId` or `providerMatchId`, wrong `provider`, neither `snapshot` nor `commentary`, bad field values. Nothing stored. | Not retry; the payload needs fixing |
 | `422` | Valid, but this `providerMatchId` is not configured. Nothing stored. | Not retry |
 | `5xx` or timeout | Not stored, or unknown | Retry with the same `deliveryId` |
 
@@ -266,7 +282,7 @@ Not built: webhook signatures, an HMAC header proving the sender. The spec needs
 
 ## Poll path
 
-Every 2 s (configurable), and once at startup, the poller runs `PollOnce` for each `provider-b` match in `match_map`:
+Every 2 s (`-poll-interval`), and once at startup, the poller runs `PollOnce` for each `provider-b` match in `match_map`. `-provider-b-url` points it at the provider; an empty value turns polling off.
 
 ```
 GET {B}/provider/matches/{id}/score        ok → validate → upsert snapshot (one statement)
@@ -297,6 +313,18 @@ Not built: exponential backoff for a provider that stays down, and per-provider 
 | Latency | As soon as it is sent | Up to one interval |
 | Commentary shape | One ball per message | The full list in every response |
 | Atomic unit | One message | One response; score and commentary separately |
+
+## Failure recovery
+
+| Failure | What happens |
+|---|---|
+| Process crash or kill | Every acknowledged message was committed and fsynced first, and WAL discards an unfinished transaction on restart. A message caught mid-flight got no `200`, so the provider resends it and it is processed once. |
+| Restart | The schema uses `CREATE TABLE IF NOT EXISTS` and the seed `INSERT OR IGNORE`, so reopening the same file keeps every score, status, ball and processed delivery. Tested. |
+| Clean shutdown (SIGTERM, Ctrl-C) | The HTTP server finishes in-flight webhooks, the poller stops and any open transaction rolls back, then the database closes. |
+| Provider A stops sending | The last good A state keeps being served. There is no failover (see precedence). |
+| Provider B errors or times out | Nothing is written, the last good B state stays, and the next cycle retries. Score and commentary fail independently. |
+| Invalid message or response | Push: `400` or `422`, nothing stored and the delivery not recorded, so a corrected resend is still accepted. Poll: the whole response is rejected and logged. |
+| Database error | Push gets `500`, so the provider resends. Reads get `500`. |
 
 ## Provider precedence and conflicts
 
@@ -407,7 +435,7 @@ Rejected: advancing one step per GET (a read with side effects, so a reviewer's 
 - **Through the outermost layer.** Tests drive the real HTTP handlers against a real SQLite file in a temporary directory, and assert only through the read API.
 - **Same fixtures as the mocks.** Push tests POST the push scenario's bodies in order and check the state after every step. Poll tests run the poll mock in-process with `httptest` and call `PollOnce`, so nothing waits on a timer.
 - **Restart** is tested by closing the store and opening the same file again with a fresh handler.
-- **Concurrency** is tested by posting shuffled snapshots from many goroutines at once and checking that the newest one wins. Tests run with `-race`.
+- **Concurrency** is tested by posting 50 shuffled snapshots and ball revisions at the same moment, plus one delivery id 20 times, and checking that the newest snapshot and revision win and exactly one copy is processed. Tests run with `-race`.
 - Standard library `testing` only.
 
 Every binary is configured with command-line flags (`-h` lists them), which Compose passes in `command:`.
@@ -425,3 +453,16 @@ All matches share one write lock. In order of effort:
 3. **Postgres,** for row-level locking and several aggregator instances, with the same SQL.
 
 Reads scale separately, through the steps in Caching: validators, a short-TTL CDN, a write-through shared cache, and push to clients.
+
+## Assumptions
+
+- One match, configured as seed data: `a-match-1001` and `b-match-1001` both map to `match-1001`. There is no API to add matches.
+- A known match with no snapshot yet is reported as `scheduled`.
+- `occurredAt` and `asOf` are stored as given and are never parsed or compared.
+- A `ballId` is unique per provider within one match, and Provider A sends at most one ball per message, as in the spec's payload.
+- Provider B returns its full commentary list every time; there is no cursor.
+- Sequence numbers are non-negative integers and revisions start at 1. Anything else is rejected.
+- Commentary `text` is stored as given, including an empty string.
+- If the primary has only a score or only commentary, the other part is empty rather than borrowed from the other provider.
+- One process on one machine. Correctness does not depend on the single process, but the SQLite file must not be shared across machines, since network file systems do not give SQLite safe locking.
+- No authentication, as the spec allows.

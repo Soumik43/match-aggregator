@@ -16,7 +16,7 @@ services:
 
   mockpoll:
     <<: *app
-    command: ["mockpoll", "-addr", ":8081", "-auto", "5s"]
+    command: ["mockpoll", "-addr", ":8081", "-auto", "${POLL_AUTO:-5s}"]
     ports: ["8081:8081"]
     # The mock has no signal handling of its own; init forwards SIGTERM so it stops at once.
     init: true

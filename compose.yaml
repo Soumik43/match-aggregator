@@ -1,0 +1,6 @@
+services:
+  aggregator:
+    build: .
+    image: match-aggregator
+    command: ["aggregator", "-addr", ":8080"]
+    ports: ["8080:8080"]

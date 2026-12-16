@@ -263,6 +263,40 @@ Reject what would corrupt state; do not validate cricket.
 
 Not built: webhook signatures, an HMAC header proving the sender. The spec needs no auth; in production this would come first.
 
+## Poll path
+
+Every 2 s (configurable), and once at startup, the poller runs `PollOnce` for each `provider-b` match in `match_map`:
+
+```
+GET {B}/provider/matches/{id}/score        ok → validate → upsert snapshot (one statement)
+GET {B}/provider/matches/{id}/commentary   ok → validate → upsert all items (one transaction)
+any error                                  → log, write nothing
+```
+
+- **Interval.** A ball is bowled roughly every 30 to 40 s, so 2 s feels live without hammering the provider. `time.Ticker` drops ticks when a poll runs long, so slow polls never pile up.
+- **Score and commentary are independent.** Each is fetched and applied on its own, so a commentary failure never holds back a newer score, and a failed score call never holds back new balls.
+- **Errors** (`503`, timeout, refused connection, malformed JSON) are logged and nothing is written. The database still holds the last good state, which the read API keeps serving. The next cycle is the retry.
+- **The HTTP client has a 2 s timeout.** Go's default client never times out, so one hung provider would otherwise stall the poller for good.
+- **Invalid responses are rejected whole,** using the push validation plus a check that `provider` and `providerMatchId` match the request. Skipping only the bad items would keep commentary flowing, but it would hide provider bugs.
+- **Unchanged and stale responses need no special code.** The tuple rules turn them into no-op upserts, so an identical poll never adds a second copy of a ball, and a stale snapshot with a fresh `asOf` still loses.
+- **Shutdown** cancels the poller's context. An in-flight request is abandoned and an open transaction rolls back.
+
+Tests call `PollOnce` directly against a fake Provider B, so they never wait on the ticker.
+
+Not built: exponential backoff for a provider that stays down, and per-provider health (last success, last error). Health tracking would be the first step towards automatic failover.
+
+## Push and poll compared
+
+| | Push (A) | Poll (B) |
+|---|---|---|
+| Who starts it | Provider | Us, every 2 s |
+| Duplicate detection | `deliveryId`, then the tuple rules | Tuple rules only; there is no message id |
+| On failure | Provider retries when it gets no `200` | We skip the cycle; the next cycle retries |
+| Who sees the failure | Provider, through the status code | Us, through logs |
+| Latency | As soon as it is sent | Up to one interval |
+| Commentary shape | One ball per message | The full list in every response |
+| Atomic unit | One message | One response; score and commentary separately |
+
 ## First bottleneck
 
 The durable write. Every commit waits for one WAL fsync while holding SQLite's single write lock, so commits per second are bounded by the disk's fsync rate. Lookups are O(log n) index reads and are not the limit.

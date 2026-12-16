@@ -7,7 +7,7 @@ A Go backend that ingests one live cricket match from two providers and serves o
 
 The aggregator stores what both send in SQLite, applies the spec's sequence, revision and duplicate rules atomically in the database, and serves a single score and commentary list using a configured primary provider.
 
-Both providers are mocked with deterministic scripts, so every scenario in the spec can be replayed exactly. Design choices and their trade-offs are in [DESIGN.md](DESIGN.md).
+Both providers are mocked with deterministic scripts, so every scenario in the spec can be replayed exactly. [DESIGN.md](DESIGN.md) summarises the design in three pages, and [DECISIONS.md](DECISIONS.md) records every decision with the thought process behind it.
 
 ## Requirements
 
@@ -265,7 +265,7 @@ Run any binary with `-h` to list its flags.
 
 - **[SQLite](DESIGN.md#database)** in WAL mode with `synchronous=FULL`: one file, no server, and a webhook `200` means the data is on disk.
 - **[Rules enforced in SQL](DESIGN.md#concurrency):** each rule is one conditional upsert that applies only a strictly newer `(sequence, revision)` or a higher revision. This stays correct with any number of concurrent writers, not just one process.
-- **[Push deliveries are recorded](DESIGN.md#deliveries)** in the same transaction as their data, so a repeated `deliveryId` changes nothing, even with a different body.
+- **[Push deliveries are recorded](DESIGN.md#data-model)** in the same transaction as their data, so a repeated `deliveryId` changes nothing, even with a different body.
 - **[Polling](DESIGN.md#poll-path)** fetches score and commentary independently. Any error writes nothing, and an invalid response is rejected whole.
 - **[Precedence](DESIGN.md#provider-precedence-and-conflicts):** the configured primary (A) serves both score and commentary whenever it has data, otherwise B does. The two providers are never mixed.
 - **[No cache](DESIGN.md#caching):** reads are microsecond index lookups. DESIGN.md describes the path to heavy read traffic.

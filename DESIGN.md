@@ -297,6 +297,31 @@ Not built: exponential backoff for a provider that stays down, and per-provider 
 | Commentary shape | One ball per message | The full list in every response |
 | Atomic unit | One message | One response; score and commentary separately |
 
+## Provider precedence and conflicts
+
+**Rule:** the configured primary provider (`PRIMARY_PROVIDER`, default `provider-a`) serves both the score and the commentary whenever it has any data stored for the match. Otherwise the other provider serves both. Every response names the provider in a `source` field.
+
+- **Never mixed.** Providers number sequences and `ballId`s independently (the same ball is sequence 42 at A and 76 at B), so a mixed view can contradict itself, for example A's 4/0 next to B's over-13 commentary. A whole snapshot comes from one provider, so status, innings, runs, wickets and overs always belong together.
+- **A is primary** because a push arrives as soon as something happens, while polling lags by up to one interval.
+- **Deterministic.** The choice depends only on what is stored, never on arrival timing.
+- **Consequence:** if A has sent snapshots but no commentary yet, clients see A's score and an empty commentary list, even when B has balls stored. Mixing would be worse.
+- **Both providers are always stored,** so changing the primary is a config change and a restart, with no data migration.
+- **During a primary outage** the last good primary state keeps being served, which the spec allows.
+
+Considered and rejected:
+
+- **Latest arrival wins.** It flips between providers, the score goes backwards whenever B lags, and the result depends on timing.
+- **Most progress wins** (compare innings, overs, runs):
+  - It needs a cricket ordering. Runs stay flat on wickets and dot balls, the second innings restarts at 0, and `overs` is an opaque string.
+  - It prefers uncorrected data. If A corrects 102/2 to 98/2 and B still says 102/2, the wrong score wins. An upward typo from either provider wins until the other passes it.
+  - It flaps whenever one provider is briefly ahead, and commentary swaps wholesale with it: different text, numbering and gaps. A client fetching "balls after sequence 42" breaks, because 42 means nothing in B's numbering.
+  - It still needs a tie-break, which is a primary anyway.
+
+  Its one real benefit, B taking over when A dies, is better delivered by explicit failover.
+- **Mixing fields or merging commentary across providers.** It can produce a scoreboard neither provider published, and sequences from two providers cannot be interleaved.
+
+Not built: automatic failover. Switch to the secondary only when the primary has not updated for, say, 30 s while the secondary has, and switch back only after the primary has been healthy for a while, so it does not flap. It depends on whether a provider is alive, not on its values, so corrections and typos cannot trigger it. Switching to a lagging secondary can make the score step backwards once.
+
 ## First bottleneck
 
 The durable write. Every commit waits for one WAL fsync while holding SQLite's single write lock, so commits per second are bounded by the disk's fsync rate. Lookups are O(log n) index reads and are not the limit.

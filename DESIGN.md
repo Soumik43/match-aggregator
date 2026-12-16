@@ -54,7 +54,7 @@ A SQLite file is safe across processes on one machine, but not across machines. 
 
 Driver: `modernc.org/sqlite`, written purely in Go. The Docker build then needs no C compiler, unlike `mattn/go-sqlite3`, which needs CGO. It is somewhat slower, which does not matter at about 500 balls per match.
 
-Set when the database is opened:
+Set on every connection through the connection string, since `synchronous` and `busy_timeout` apply per connection (only `journal_mode=WAL` is stored in the file):
 
 ```sql
 PRAGMA journal_mode = WAL;
@@ -81,24 +81,13 @@ WAL and `synchronous` are separate guarantees:
 
 WAL + `NORMAL` is the common default, and it is not acceptable here. We return `200` after the commit, so a commit lost in a power cut is a delivery the provider will never resend. WAL is what makes `FULL` cheap: each commit is one sequential append and one fsync, with no undo copy, and checkpoints later batch the copy into the main file. WAL also lets readers keep reading during a write, which suits a read-heavy API.
 
-### The webhook acknowledgement
-
-The aggregator commits first, fsync included, and only then responds `200`.
-
-| Crash point | Provider sees | What happens on retry |
-|---|---|---|
-| Before the commit | No `200` | Same `deliveryId` arrives again and is processed as new |
-| After the commit, before the `200` | No `200` | The `deliveryId` is already stored, so nothing changes and the retry gets `200` |
-
-`200` means "durably stored, now or earlier". No `200` (timeout, dropped connection, `5xx`) means "retry with the same `deliveryId`". A retry is always safe.
-
 Caveats:
 
 - `fsync` is only as honest as the disk. Some drive write caches acknowledge early.
 - On macOS, plain `fsync` does not flush the drive's own cache. SQLite has `PRAGMA fullfsync` for that; we leave it off. Docker on a Mac adds a VM layer on top.
 - The reviewer's restart test is a process restart, which this survives in every setup above. Power-loss durability is a production property.
 
-Cost: one fsync per commit is the first throughput limit. If it ever matters, the next step is group commit (several webhooks in one transaction, one fsync, acks after it), not dropping to `NORMAL`.
+Cost: one fsync per commit, which is the first bottleneck (see below). If it ever matters, the answer is group commit, not dropping to `NORMAL`.
 
 ## Data model
 
@@ -153,3 +142,135 @@ The snapshot and revision rules already make a replayed message harmless. They m
 The delivery row and the data it carries are written in one transaction. Otherwise a crash between the two would record the delivery without its data, and the provider's retry would then be dropped as a duplicate.
 
 The raw payload is not stored. Nothing would read it, and the spec asks for a common model.
+
+## Concurrency
+
+Correctness comes from the database, not from Go. Each rule is one atomic statement:
+
+```sql
+INSERT INTO snapshots (...) VALUES (...)
+ON CONFLICT (match_id, provider) DO UPDATE SET seq = excluded.seq, rev = excluded.rev, ...
+WHERE (excluded.seq, excluded.rev) > (snapshots.seq, snapshots.rev);
+```
+
+Commentary uses the same shape with `WHERE excluded.rev > commentary.rev`.
+
+A Go mutex was the alternative. It is correct inside one process, but every process has its own mutex, so two aggregator instances, an overlapping deploy or a separate poller process would race again. The conditional upsert is no more code and stays correct across processes. The service runs as one process, as the spec allows, but its correctness does not depend on that.
+
+### Serialized is not ordered
+
+Two webhooks carrying `(5,1)` and `(6,1)` arrive together, and either can commit first.
+
+| Commit order | Without the `WHERE` | With the `WHERE` |
+|---|---|---|
+| `(6,1)`, then `(5,1)` | ends on `(5,1)`, wrong | `(5,1)` changes 0 rows, ends on `(6,1)` |
+| `(5,1)`, then `(6,1)` | ends on `(6,1)` | ends on `(6,1)` |
+
+### SQLite's single writer
+
+SQLite allows one writer at a time per database file, in WAL mode too. WAL lets readers run during a write (they see the last committed state), but two writes never run in parallel. Postgres differs: a server manages row-level locks, so writes to different rows run in parallel.
+
+Webhook handlers and the poller can write at the same moment. The aggregator opens two connection pools on the same file:
+
+- **Writer pool, one connection.** Writers queue for it in Go, so no writer in this process ever sees `SQLITE_BUSY` ("database is locked"). Its transactions start with `BEGIN IMMEDIATE`, taking the write lock up front: a plain `BEGIN` that reads and then writes can get `SQLITE_BUSY` immediately, without honouring `busy_timeout`.
+- **Reader pool, several connections, `query_only`.** With WAL, reads never wait for the writer. Read transactions stay deferred, so they never take the write lock, and `query_only` stops a bug from writing through them.
+- **`busy_timeout = 5000` on every connection,** as a safety net for another process on the same machine, such as a second aggregator during an overlapping deploy.
+
+The single writer connection is there for liveness, so that no request fails with "database is locked". It is not what makes the result correct; the conditional upsert is.
+
+Rejected:
+
+- **`SetMaxOpenConns(1)` for everything.** Reads would wait behind every write and its fsync, which wastes WAL.
+- **One shared pool relying on `busy_timeout`.** It works, but a blocked writer sleeps and retries on a backoff with no queue order. And making `BEGIN IMMEDIATE` the default for one pool would make read transactions take the write lock too.
+
+Why one writer is fine here: each write holds the lock for about 1 to 5 ms, mostly the one WAL fsync, which allows roughly hundreds to over a thousand commits per second depending on the disk. The load is one match: a few push messages per second plus one poll every second or two. The headroom is orders of magnitude.
+
+Serialized writes are also easier to reason about. The conditional upsert is still what enforces the rules, so it carries over unchanged to a database with parallel writes.
+
+### Transaction boundaries
+
+| Path | One transaction covers | Why |
+|---|---|---|
+| Push webhook | delivery row, snapshot upsert, commentary upsert | All or nothing, so a crash never records a delivery without its data |
+| Poll score | the single snapshot upsert | One statement is already atomic |
+| Poll commentary | every item in one response | One fsync instead of one per ball, and the response is applied fully or not at all |
+
+### Idempotency, case by case
+
+| Case | What stops it changing state |
+|---|---|
+| Same `deliveryId` again, any body | The `deliveries` insert conflicts, so the whole message is skipped |
+| Older or equal snapshot (late, retried, stale poll) | The snapshot `WHERE` matches 0 rows |
+| Equal or lower commentary revision (retry, unchanged poll) | `WHERE excluded.rev > rev` matches 0 rows |
+| A ball arriving late | A plain insert. Order comes from the `seq` index at read time, so nothing is reshuffled. |
+
+## Push path
+
+`POST /webhooks/provider-a`. The provider is named in the path, and the body's `provider` field must match it. A generic `/webhooks/{provider}` was not worth it for a single push provider.
+
+```
+1. read body (capped at 1 MB), decode JSON           → 400 if malformed
+2. validate fields                                   → 400 if invalid
+3. look up match_map (provider-a, providerMatchId)   → 422 if unknown
+4. BEGIN IMMEDIATE on the writer connection
+     insert delivery, ON CONFLICT DO NOTHING         → 0 rows: COMMIT, 200 duplicate
+     upsert snapshot   (if present)
+     upsert commentary (if present)
+   COMMIT, fsync included                            → 500 if it fails
+5. 200, reporting what was applied
+```
+
+Nothing is written before step 4, so a rejected message never touches the database.
+
+### What the response means
+
+| Response | Meaning | Provider should |
+|---|---|---|
+| `200` | Durably stored, now or on an earlier delivery | Move on |
+| `400` | Malformed or invalid: bad JSON, missing `deliveryId`, wrong `provider`, neither `snapshot` nor `commentary`, bad field values. Nothing stored. | Not retry; the payload needs fixing |
+| `422` | Valid, but this `providerMatchId` is not configured. Nothing stored. | Not retry |
+| `5xx` or timeout | Not stored, or unknown | Retry with the same `deliveryId` |
+
+`422` is kept apart from `400` because "the payload is broken" and "this match is not configured" are different problems for whoever reads the logs.
+
+The `200` body says what happened to each part, which also makes the worked example visible in the mock's output:
+
+```json
+{"deliveryId":"d5","duplicate":false,"snapshotApplied":false,"commentaryApplied":true}
+{"deliveryId":"d2","duplicate":true}
+```
+
+### Crashing around the acknowledgement
+
+The aggregator commits first, fsync included, and only then responds `200`.
+
+| Crash point | Provider sees | What happens on retry |
+|---|---|---|
+| Before the commit | No `200` | The same `deliveryId` arrives again and is processed as new |
+| After the commit, before the `200` | No `200` | The `deliveryId` is already stored, so nothing changes and the retry gets `200` |
+
+`200` means "durably stored, now or earlier". No `200` means "retry with the same `deliveryId`", and a retry is always safe.
+
+Rejected: `202 Accepted` with a background queue. A crash before processing would lose a message already acknowledged, unless the queue were durable, and a durable queue on this machine would be the same database again.
+
+### Validation
+
+Reject what would corrupt state; do not validate cricket.
+
+- **Checked:** `deliveryId` non-empty, `status` one of the five values, `revision` at least 1, counts not negative, `overs` and `ballId` non-empty, and required numbers present (a missing JSON number would otherwise decode as `0`).
+- **Not checked:** wickets ≤ 10, `over` and `ball` against `overs`, and the format of `occurredAt`, which is stored as sent and never compared.
+- **Unknown extra fields are ignored,** so a provider adding a field does not break ingestion.
+
+Not built: webhook signatures, an HMAC header proving the sender. The spec needs no auth; in production this would come first.
+
+## First bottleneck
+
+The durable write. Every commit waits for one WAL fsync while holding SQLite's single write lock, so commits per second are bounded by the disk's fsync rate. Lookups are O(log n) index reads and are not the limit.
+
+## Scaling to hundreds of live matches
+
+All matches share one write lock. In order of effort:
+
+1. **Group commit:** batch several messages into one transaction, so one fsync covers many, and acknowledge them after it commits.
+2. **One SQLite file per match,** so matches never share a lock.
+3. **Postgres,** for row-level locking and several aggregator instances, with the same SQL.

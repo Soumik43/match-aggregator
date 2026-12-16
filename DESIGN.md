@@ -25,11 +25,12 @@ The Provider B poller is a goroutine inside the aggregator. A separate process w
 
 ```
 cmd/aggregator    wiring: config, database, HTTP server, poller
-cmd/mockpush      scripted webhook sender
-cmd/mockpoll      scripted Provider B server
+cmd/mockpush      thin main: runs the push scenario
+cmd/mockpoll      thin main: serves the poll scenario
 internal/store    schema, and the only code that applies sequence, revision and duplicate rules
 internal/server   HTTP handlers: webhook and client read API
 internal/poller   polls Provider B and hands results to the store
+internal/mock     embedded scenario fixtures, push sender, poll handler; shared with the tests
 ```
 
 Every ordering and duplicate rule lives in `internal/store`, so there is one place to read and test them. There are no repository interfaces or domain layers, since each would have a single implementation. HTTP uses the standard library router (`net/http` method and path patterns, Go 1.22+), with no framework.
@@ -364,6 +365,42 @@ Rules for the write-through cache:
 - **Guard the cache with a per-match version,** bumped in every write transaction, and set the cache only when the version is newer. Writers can finish out of order: writer 1 commits `(5,1)`, writer 2 commits `(6,1)` and sets the cache, then writer 1's late cache write would put `(5,1)` back. This is the same race as in Concurrency.
 - **A TTL is only a safety net.** A TTL bounds staleness, not ball frequency. A 60 s TTL alone would show a score up to a minute old, and corrections and status changes arrive at any time. Write-through keeps the cache current, so the TTL matters only if an update is lost.
 - **The cache must be shared, not in-process.** On one machine the database is not the limit; the HTTP serving capacity of one process is. Scaling reads means many read servers, and per-process caches would each need every write broadcast to them.
+
+## Mock providers
+
+Both mocks replay embedded JSON fixtures holding the exact wire bodies, so the fixture is the timeline and nothing is random. The fixtures and the mock logic live in `internal/mock`, so tests replay the same files and run the poll mock in-process with `httptest`.
+
+### Provider A (push)
+
+Steps 1 to 6 are the spec's worked example word for word. Steps 7 and 8 add cases the spec describes but does not put in its table.
+
+| Step | Delivery | Exercises | Score after | Commentary after |
+|---|---|---|---|---|
+| 1 | `d1` (1,1) 4/0, b1 | ordered delivery | 4/0 | b1 |
+| 2 | `d2` (2,1) 4/1, b2 | ordered delivery | 4/1 | b1 b2 |
+| 3 | `d2` again | repeated `deliveryId` | 4/1 | unchanged |
+| 4 | `d4` (4,1) 10/1, b4 | out of order: b4 before b3 | 10/1 | b1 b2 b4 |
+| 5 | `d3` (3,1) 8/1, b3 | delayed older snapshot | 10/1 | b1 b2 b3 b4 |
+| 6 | `d5` (4,1) again, b2 rev 2 | commentary correction | 10/1 | b2 text replaced |
+| 7 | `d6` (4,2) 11/1, snapshot only | genuine score correction | 11/1 | unchanged |
+| 8 | `d7` (5,1) `innings_break`, snapshot only | status change | `innings_break` | unchanged |
+
+The mock sends one step per `-interval` (default 1 s) to `-url` and prints the aggregator's per-part response. Like a real provider, it resends the same body after a `5xx`, a timeout or a refused connection, and logs and moves on after a `4xx`. That also covers Docker startup order: if the aggregator is not up yet, the mock keeps retrying. It exits when the script ends.
+
+### Provider B (poll)
+
+The mock serves the current step until told to move on: `SetStep(n)` in tests, `POST /provider/control/next` by hand, or `-auto=5s` in the Docker demo. After the last step it stays there.
+
+Rejected: advancing one step per GET (a read with side effects, so a reviewer's `curl` would shift the timeline) and advancing on a clock (which step the poller sees would depend on timing, so tests would be flaky).
+
+| Step | Score endpoint | Commentary endpoint | Exercises |
+|---|---|---|---|
+| 0 | (15,1) 98/2 | balls 76, 77 | first good state |
+| 1 | same body | same body | unchanged response |
+| 2 | (16,1) 102/2 | adds ball 78 | newer score, new commentary item |
+| 3 | (14,1) 95/2, `asOf` later than step 2 | same as step 2 | stale response that must lose despite its fresh timestamp |
+| 4 | `503` | `503` | temporary error; the last good state stays |
+| 5 | (17,1) 106/2 | adds ball 79, ball 77 rev 2 | recovery, and a poll-side correction |
 
 ## First bottleneck
 

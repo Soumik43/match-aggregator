@@ -300,7 +300,7 @@ Not built: exponential backoff for a provider that stays down, and per-provider 
 
 ## Provider precedence and conflicts
 
-**Rule:** the configured primary provider (`PRIMARY_PROVIDER`, default `provider-a`) serves both the score and the commentary whenever it has any data stored for the match. Otherwise the other provider serves both. Every response names the provider in a `source` field.
+**Rule:** the configured primary provider (`-primary`, default `provider-a`) serves both the score and the commentary whenever it has any data stored for the match. Otherwise the other provider serves both. Every response names the provider in a `source` field.
 
 - **Never mixed.** Providers number sequences and `ballId`s independently (the same ball is sequence 42 at A and 76 at B), so a mixed view can contradict itself, for example A's 4/0 next to B's over-13 commentary. A whole snapshot comes from one provider, so status, innings, runs, wickets and overs always belong together.
 - **A is primary** because a push arrives as soon as something happens, while polling lags by up to one interval.
@@ -401,6 +401,16 @@ Rejected: advancing one step per GET (a read with side effects, so a reviewer's 
 | 3 | (14,1) 95/2, `asOf` later than step 2 | same as step 2 | stale response that must lose despite its fresh timestamp |
 | 4 | `503` | `503` | temporary error; the last good state stays |
 | 5 | (17,1) 106/2 | adds ball 79, ball 77 rev 2 | recovery, and a poll-side correction |
+
+## Testing
+
+- **Through the outermost layer.** Tests drive the real HTTP handlers against a real SQLite file in a temporary directory, and assert only through the read API.
+- **Same fixtures as the mocks.** Push tests POST the push scenario's bodies in order and check the state after every step. Poll tests run the poll mock in-process with `httptest` and call `PollOnce`, so nothing waits on a timer.
+- **Restart** is tested by closing the store and opening the same file again with a fresh handler.
+- **Concurrency** is tested by posting shuffled snapshots from many goroutines at once and checking that the newest one wins. Tests run with `-race`.
+- Standard library `testing` only.
+
+Every binary is configured with command-line flags (`-h` lists them), which Compose passes in `command:`.
 
 ## First bottleneck
 

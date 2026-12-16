@@ -22,6 +22,7 @@ func New(st *store.Store, primary string) http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /webhooks/provider-a", s.pushA)
 	mux.HandleFunc("GET /matches/{id}/score", s.score)
+	mux.HandleFunc("GET /matches/{id}/commentary", s.commentary)
 	return mux
 }
 
@@ -31,6 +32,7 @@ type pushEvent struct {
 	OccurredAt      string          `json:"occurredAt"`
 	ProviderMatchID string          `json:"providerMatchId"`
 	Snapshot        *store.Snapshot `json:"snapshot"`
+	Commentary      *store.Ball     `json:"commentary"`
 }
 
 func (s *server) pushA(w http.ResponseWriter, r *http.Request) {
@@ -49,14 +51,18 @@ func (s *server) pushA(w http.ResponseWriter, r *http.Request) {
 	case ev.ProviderMatchID == "":
 		writeError(w, http.StatusBadRequest, "providerMatchId is required")
 		return
-	case ev.Snapshot == nil:
+	case ev.Snapshot == nil && ev.Commentary == nil:
 		writeError(w, http.StatusBadRequest, "snapshot or commentary is required")
 		return
 	}
-	if ev.Snapshot != nil {
+	// Provider A times the whole event, not each part.
+	if ev.Snapshot != nil && ev.Snapshot.AsOf == "" {
 		ev.Snapshot.AsOf = ev.OccurredAt
 	}
-	res, err := s.store.ApplyPush(r.Context(), providerA, ev.DeliveryID, ev.ProviderMatchID, ev.Snapshot)
+	if ev.Commentary != nil && ev.Commentary.OccurredAt == "" {
+		ev.Commentary.OccurredAt = ev.OccurredAt
+	}
+	res, err := s.store.ApplyPush(r.Context(), providerA, ev.DeliveryID, ev.ProviderMatchID, ev.Snapshot, ev.Commentary)
 	switch {
 	case errors.Is(err, store.ErrInvalid):
 		writeError(w, http.StatusBadRequest, err.Error())
@@ -78,6 +84,18 @@ func (s *server) score(w http.ResponseWriter, r *http.Request) {
 		internalError(w, err)
 	default:
 		writeJSON(w, http.StatusOK, sc)
+	}
+}
+
+func (s *server) commentary(w http.ResponseWriter, r *http.Request) {
+	c, err := s.store.Commentary(r.Context(), r.PathValue("id"), s.primary)
+	switch {
+	case errors.Is(err, store.ErrUnknownMatch):
+		writeError(w, http.StatusNotFound, "match not found")
+	case err != nil:
+		internalError(w, err)
+	default:
+		writeJSON(w, http.StatusOK, c)
 	}
 }
 

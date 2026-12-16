@@ -1,0 +1,64 @@
+[
+  {
+    "name": "ordered delivery: d1",
+    "event": {
+      "provider": "provider-a", "deliveryId": "d1", "occurredAt": "2026-10-22T14:00:00.000Z", "providerMatchId": "a-match-1001",
+      "snapshot": { "sequence": 1, "revision": 1, "status": "live", "innings": 1, "runs": 4, "wickets": 0, "overs": "0.4" },
+      "commentary": { "ballId": "b1", "sequence": 1, "revision": 1, "innings": 1, "over": 0, "ball": 4, "text": "four" }
+    }
+  },
+  {
+    "name": "ordered delivery: d2",
+    "event": {
+      "provider": "provider-a", "deliveryId": "d2", "occurredAt": "2026-10-22T14:00:30.000Z", "providerMatchId": "a-match-1001",
+      "snapshot": { "sequence": 2, "revision": 1, "status": "live", "innings": 1, "runs": 4, "wickets": 1, "overs": "0.5" },
+      "commentary": { "ballId": "b2", "sequence": 2, "revision": 1, "innings": 1, "over": 0, "ball": 5, "text": "out" }
+    }
+  },
+  {
+    "name": "repeated deliveryId: d2 again",
+    "event": {
+      "provider": "provider-a", "deliveryId": "d2", "occurredAt": "2026-10-22T14:00:30.000Z", "providerMatchId": "a-match-1001",
+      "snapshot": { "sequence": 2, "revision": 1, "status": "live", "innings": 1, "runs": 4, "wickets": 1, "overs": "0.5" },
+      "commentary": { "ballId": "b2", "sequence": 2, "revision": 1, "innings": 1, "over": 0, "ball": 5, "text": "out" }
+    }
+  },
+  {
+    "name": "out of order: d4 before d3",
+    "event": {
+      "provider": "provider-a", "deliveryId": "d4", "occurredAt": "2026-10-22T14:01:30.000Z", "providerMatchId": "a-match-1001",
+      "snapshot": { "sequence": 4, "revision": 1, "status": "live", "innings": 1, "runs": 10, "wickets": 1, "overs": "1.1" },
+      "commentary": { "ballId": "b4", "sequence": 4, "revision": 1, "innings": 1, "over": 1, "ball": 1, "text": "Pushed into the gap, they run two." }
+    }
+  },
+  {
+    "name": "delayed older snapshot: d3",
+    "event": {
+      "provider": "provider-a", "deliveryId": "d3", "occurredAt": "2026-10-22T14:01:00.000Z", "providerMatchId": "a-match-1001",
+      "snapshot": { "sequence": 3, "revision": 1, "status": "live", "innings": 1, "runs": 8, "wickets": 1, "overs": "1.0" },
+      "commentary": { "ballId": "b3", "sequence": 3, "revision": 1, "innings": 1, "over": 0, "ball": 6, "text": "Driven through cover for four." }
+    }
+  },
+  {
+    "name": "commentary correction: d5, b2 revision 2",
+    "event": {
+      "provider": "provider-a", "deliveryId": "d5", "occurredAt": "2026-10-22T14:01:45.000Z", "providerMatchId": "a-match-1001",
+      "snapshot": { "sequence": 4, "revision": 1, "status": "live", "innings": 1, "runs": 10, "wickets": 1, "overs": "1.1" },
+      "commentary": { "ballId": "b2", "sequence": 2, "revision": 2, "innings": 1, "over": 0, "ball": 5, "text": "out, review stays out" }
+    }
+  },
+  {
+    "name": "score correction: d6, snapshot (4, 2)",
+    "event": {
+      "provider": "provider-a", "deliveryId": "d6", "occurredAt": "2026-10-22T14:02:00.000Z", "providerMatchId": "a-match-1001",
+      "snapshot": { "sequence": 4, "revision": 2, "status": "live", "innings": 1, "runs": 11, "wickets": 1, "overs": "1.1" }
+    }
+  },
+  {
+    "name": "status change: d7, snapshot only",
+    "event": {
+      "provider": "provider-a", "deliveryId": "d7", "occurredAt": "2026-10-22T14:02:30.000Z", "providerMatchId": "a-match-1001",
+      "snapshot": { "sequence": 5, "revision": 1, "status": "innings_break", "innings": 1, "runs": 11, "wickets": 1, "overs": "1.1" }
+    }
+  }
+]

@@ -87,6 +87,36 @@ func (s *Snapshot) validate() error {
 	return nil
 }
 
+// Ball is one commentary item, used both for ingestion and in the read API.
+type Ball struct {
+	BallID     string `json:"ballId"`
+	Sequence   *int64 `json:"sequence"`
+	Revision   *int64 `json:"revision"`
+	Innings    *int64 `json:"innings"`
+	Over       *int64 `json:"over"`
+	BallNo     *int64 `json:"ball"`
+	Text       string `json:"text"`
+	OccurredAt string `json:"occurredAt"`
+}
+
+func (b *Ball) validate() error {
+	switch {
+	case b.BallID == "":
+		return invalid("commentary.ballId is required")
+	case b.Sequence == nil || *b.Sequence < 0:
+		return invalid("commentary.sequence must be a non-negative integer")
+	case b.Revision == nil || *b.Revision < 1:
+		return invalid("commentary.revision must be an integer of at least 1")
+	case b.Innings == nil || *b.Innings < 1:
+		return invalid("commentary.innings must be an integer of at least 1")
+	case b.Over == nil || *b.Over < 0:
+		return invalid("commentary.over must be a non-negative integer")
+	case b.BallNo == nil || *b.BallNo < 0:
+		return invalid("commentary.ball must be a non-negative integer")
+	}
+	return nil
+}
+
 func invalid(msg string) error { return fmt.Errorf("%w: %s", ErrInvalid, msg) }
 
 // PushResult reports what one webhook delivery changed.
@@ -98,10 +128,15 @@ type PushResult struct {
 }
 
 // ApplyPush records the delivery and its parts in one transaction; a repeated delivery id changes nothing.
-func (s *Store) ApplyPush(ctx context.Context, provider, deliveryID, providerMatchID string, snap *Snapshot) (PushResult, error) {
+func (s *Store) ApplyPush(ctx context.Context, provider, deliveryID, providerMatchID string, snap *Snapshot, ball *Ball) (PushResult, error) {
 	res := PushResult{DeliveryID: deliveryID}
 	if snap != nil {
 		if err := snap.validate(); err != nil {
+			return res, err
+		}
+	}
+	if ball != nil {
+		if err := ball.validate(); err != nil {
 			return res, err
 		}
 	}
@@ -121,11 +156,31 @@ func (s *Store) ApplyPush(ctx context.Context, provider, deliveryID, providerMat
 			return nil
 		}
 		if snap != nil {
-			res.SnapshotApplied, err = upsertSnapshot(ctx, tx, matchID, provider, snap, now)
+			if res.SnapshotApplied, err = upsertSnapshot(ctx, tx, matchID, provider, snap, now); err != nil {
+				return err
+			}
+		}
+		if ball != nil {
+			res.CommentaryApplied, err = upsertBall(ctx, tx, matchID, provider, ball, now)
 		}
 		return err
 	})
 	return res, err
+}
+
+// A higher revision replaces every field; an equal or lower one leaves the row as it is.
+func upsertBall(ctx context.Context, tx *sql.Tx, matchID, provider string, b *Ball, now string) (bool, error) {
+	n, err := execN(ctx, tx, `
+		INSERT INTO commentary (match_id, provider, ball_id, seq, rev, innings, over_no, ball_no, text, source_time, received_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT (match_id, provider, ball_id) DO UPDATE SET
+			seq = excluded.seq, rev = excluded.rev, innings = excluded.innings,
+			over_no = excluded.over_no, ball_no = excluded.ball_no, text = excluded.text,
+			source_time = excluded.source_time, received_at = excluded.received_at
+		WHERE excluded.rev > commentary.rev`,
+		matchID, provider, b.BallID, *b.Sequence, *b.Revision, *b.Innings, *b.Over, *b.BallNo,
+		b.Text, nullIfEmpty(b.OccurredAt), now)
+	return n == 1, err
 }
 
 // The newer-tuple check and the write are one statement, so concurrent writers cannot regress it.
@@ -174,6 +229,41 @@ func (s *Store) Score(ctx context.Context, matchID, primary string) (Score, erro
 		return err
 	})
 	return sc, err
+}
+
+type Commentary struct {
+	MatchID string  `json:"matchId"`
+	Source  *string `json:"source"`
+	Items   []Ball  `json:"items"`
+}
+
+// Commentary lists the serving provider's balls by sequence, not by arrival.
+func (s *Store) Commentary(ctx context.Context, matchID, primary string) (Commentary, error) {
+	c := Commentary{MatchID: matchID, Items: []Ball{}}
+	err := s.read(ctx, func(tx *sql.Tx) error {
+		source, err := pickSource(ctx, tx, matchID, primary)
+		if err != nil || source == nil {
+			return err
+		}
+		c.Source = source
+		rows, err := tx.QueryContext(ctx, `
+			SELECT ball_id, seq, rev, innings, over_no, ball_no, text, COALESCE(source_time, '')
+			FROM commentary WHERE match_id = ? AND provider = ?
+			ORDER BY seq, ball_id`, matchID, *source)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var b Ball
+			if err := rows.Scan(&b.BallID, &b.Sequence, &b.Revision, &b.Innings, &b.Over, &b.BallNo, &b.Text, &b.OccurredAt); err != nil {
+				return err
+			}
+			c.Items = append(c.Items, b)
+		}
+		return rows.Err()
+	})
+	return c, err
 }
 
 // pickSource returns the primary if it has any data for the match, else another provider, else nil.

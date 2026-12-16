@@ -15,13 +15,13 @@ import (
 	"github.com/soumik43/match-aggregator/internal/store"
 )
 
-func newServer(t *testing.T) *httptest.Server {
+func newServer(t *testing.T, primary string) *httptest.Server {
 	t.Helper()
 	st, err := store.Open(filepath.Join(t.TempDir(), "test.db"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := httptest.NewServer(server.New(st, "provider-a"))
+	srv := httptest.NewServer(server.New(st, primary))
 	t.Cleanup(func() {
 		srv.Close()
 		st.Close()
@@ -110,7 +110,7 @@ func (c commentary) text(ballID string) string {
 }
 
 func TestPushWorkedExample(t *testing.T) {
-	srv := newServer(t)
+	srv := newServer(t, "provider-a")
 	want := []struct {
 		dup, snap, comm bool
 		score, balls    string
@@ -169,7 +169,7 @@ func ball(id string, seq, rev int, text string) string {
 }
 
 func TestRepeatedDeliveryIDWithDifferentBodyChangesNothing(t *testing.T) {
-	srv := newServer(t)
+	srv := newServer(t, "provider-a")
 	push(t, srv, event("d1", snap(1, 1, 4), ball("b1", 1, 1, "four")))
 	code, res := push(t, srv, event("d1", snap(5, 1, 30), ball("b1", 1, 2, "rewritten")))
 	if code != http.StatusOK || res != (pushResult{Duplicate: true}) {
@@ -185,7 +185,7 @@ func TestRepeatedDeliveryIDWithDifferentBodyChangesNothing(t *testing.T) {
 }
 
 func TestCommentaryEqualOrLowerRevisionKeepsText(t *testing.T) {
-	srv := newServer(t)
+	srv := newServer(t, "provider-a")
 	steps := []struct {
 		body    []byte
 		applied bool
@@ -207,7 +207,7 @@ func TestCommentaryEqualOrLowerRevisionKeepsText(t *testing.T) {
 }
 
 func TestWebhookRejectsWithoutStoring(t *testing.T) {
-	srv := newServer(t)
+	srv := newServer(t, "provider-a")
 	valid := string(event("d1", snap(1, 1, 4), ball("b1", 1, 1, "four")))
 	cases := []struct {
 		name string
@@ -244,7 +244,7 @@ func TestWebhookRejectsWithoutStoring(t *testing.T) {
 }
 
 func TestReadsBeforeAnyDataAndForUnknownMatch(t *testing.T) {
-	srv := newServer(t)
+	srv := newServer(t, "provider-a")
 	var sc score
 	if code := get(t, srv, "/matches/match-1001/score", &sc); code != http.StatusOK || sc.summary() != "none (scheduled)" || sc.Source != nil {
 		t.Fatalf("score: got %d %+v, want 200 scheduled with a null score", code, sc)
@@ -262,11 +262,89 @@ func TestReadsBeforeAnyDataAndForUnknownMatch(t *testing.T) {
 }
 
 func TestScoreCarriesProviderTime(t *testing.T) {
-	srv := newServer(t)
+	srv := newServer(t, "provider-a")
 	push(t, srv, event("d1", snap(1, 1, 4), ""))
 	var sc score
 	get(t, srv, "/matches/match-1001/score", &sc)
 	if sc.Source == nil || *sc.Source != "provider-a" || sc.AsOf == nil || *sc.AsOf != "2026-10-22T14:03:11.000Z" {
 		t.Fatalf("got %+v, want source provider-a and asOf from occurredAt", sc)
+	}
+}
+
+func str(p *string) string {
+	if p == nil {
+		return "null"
+	}
+	return *p
+}
+
+type summaryResp struct {
+	ID     string  `json:"id"`
+	Status string  `json:"status"`
+	Source *string `json:"source"`
+	Score  *struct {
+		Runs    int64  `json:"runs"`
+		Wickets int64  `json:"wickets"`
+		Overs   string `json:"overs"`
+	} `json:"score"`
+}
+
+func (m summaryResp) String() string {
+	sc := "null"
+	if m.Score != nil {
+		sc = fmt.Sprintf("%d/%d in %s", m.Score.Runs, m.Score.Wickets, m.Score.Overs)
+	}
+	return fmt.Sprintf("%s %s source=%s score=%s", m.ID, m.Status, str(m.Source), sc)
+}
+
+func TestMatchListAndSummary(t *testing.T) {
+	srv := newServer(t, "provider-a")
+	var list struct{ Matches []summaryResp }
+	if code := get(t, srv, "/matches", &list); code != http.StatusOK || len(list.Matches) != 1 ||
+		list.Matches[0].String() != "match-1001 scheduled source=null score=null" {
+		t.Fatalf("before data: got %d %v", code, list.Matches)
+	}
+	push(t, srv, event("d1", snap(1, 1, 4), ball("b1", 1, 1, "four")))
+	get(t, srv, "/matches", &list)
+	var one summaryResp
+	code := get(t, srv, "/matches/match-1001", &one)
+	want := "match-1001 live source=provider-a score=4/0 in 0.1"
+	if list.Matches[0].String() != want || code != http.StatusOK || one.String() != want {
+		t.Fatalf("got list %v and summary %d %v, want %s", list.Matches, code, one, want)
+	}
+	var e map[string]string
+	if code := get(t, srv, "/matches/match-9999", &e); code != http.StatusNotFound {
+		t.Fatalf("unknown match: got %d, want 404", code)
+	}
+}
+
+func TestPrecedenceFallsBackAndOverrideIsHonoured(t *testing.T) {
+	srv := newServer(t, "provider-b")
+	push(t, srv, event("d1", snap(1, 1, 4), ball("b1", 1, 1, "four")))
+
+	var sc score
+	var c commentary
+	get(t, srv, "/matches/match-1001/score", &sc)
+	get(t, srv, "/matches/match-1001/commentary", &c)
+	if sc.Source == nil || *sc.Source != "provider-a" || c.Source == nil || *c.Source != "provider-a" || c.ids() != "b1" {
+		t.Fatalf("primary provider-b has no data, so provider-a should serve both: score from %s, commentary from %s [%s]", str(sc.Source), str(c.Source), c.ids())
+	}
+
+	sc, c = score{}, commentary{}
+	get(t, srv, "/matches/match-1001/score?provider=provider-b", &sc)
+	get(t, srv, "/matches/match-1001/commentary?provider=provider-b", &c)
+	if sc.Source == nil || *sc.Source != "provider-b" || sc.summary() != "none (scheduled)" || len(c.Items) != 0 {
+		t.Fatalf("override to provider-b: got %s from %s and [%s], want provider-b with no data", sc.summary(), str(sc.Source), c.ids())
+	}
+
+	var one summaryResp
+	get(t, srv, "/matches/match-1001?provider=provider-a", &one)
+	if one.String() != "match-1001 live source=provider-a score=4/0 in 0.1" {
+		t.Fatalf("override on summary: got %v", one)
+	}
+
+	var e map[string]string
+	if code := get(t, srv, "/matches/match-1001/score?provider=provider-z", &e); code != http.StatusBadRequest {
+		t.Fatalf("unknown provider override: got %d, want 400", code)
 	}
 }

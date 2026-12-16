@@ -211,10 +211,10 @@ type Score struct {
 	ReceivedAt *string `json:"receivedAt"`
 }
 
-func (s *Store) Score(ctx context.Context, matchID, primary string) (Score, error) {
+func (s *Store) Score(ctx context.Context, matchID string, src Source) (Score, error) {
 	sc := Score{MatchID: matchID, Status: "scheduled"}
 	err := s.read(ctx, func(tx *sql.Tx) error {
-		source, err := pickSource(ctx, tx, matchID, primary)
+		source, err := pickSource(ctx, tx, matchID, src)
 		if err != nil || source == nil {
 			return err
 		}
@@ -238,10 +238,10 @@ type Commentary struct {
 }
 
 // Commentary lists the serving provider's balls by sequence, not by arrival.
-func (s *Store) Commentary(ctx context.Context, matchID, primary string) (Commentary, error) {
+func (s *Store) Commentary(ctx context.Context, matchID string, src Source) (Commentary, error) {
 	c := Commentary{MatchID: matchID, Items: []Ball{}}
 	err := s.read(ctx, func(tx *sql.Tx) error {
-		source, err := pickSource(ctx, tx, matchID, primary)
+		source, err := pickSource(ctx, tx, matchID, src)
 		if err != nil || source == nil {
 			return err
 		}
@@ -266,14 +266,41 @@ func (s *Store) Commentary(ctx context.Context, matchID, primary string) (Commen
 	return c, err
 }
 
+// Source says which provider a read serves: Override if set, otherwise the precedence rule.
+type Source struct {
+	Primary  string
+	Override string
+}
+
+// Matches lists every configured client match id.
+func (s *Store) Matches(ctx context.Context) ([]string, error) {
+	rows, err := s.r.QueryContext(ctx, `SELECT DISTINCT match_id FROM match_map ORDER BY match_id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var ids []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		ids = append(ids, id)
+	}
+	return ids, rows.Err()
+}
+
 // pickSource returns the primary if it has any data for the match, else another provider, else nil.
-func pickSource(ctx context.Context, tx *sql.Tx, matchID, primary string) (*string, error) {
+func pickSource(ctx context.Context, tx *sql.Tx, matchID string, src Source) (*string, error) {
 	var known bool
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM match_map WHERE match_id = ?)`, matchID).Scan(&known); err != nil {
 		return nil, err
 	}
 	if !known {
 		return nil, fmt.Errorf("%w: %q", ErrUnknownMatch, matchID)
+	}
+	if src.Override != "" {
+		return &src.Override, nil
 	}
 	var p string
 	err := tx.QueryRowContext(ctx, `
@@ -282,7 +309,7 @@ func pickSource(ctx context.Context, tx *sql.Tx, matchID, primary string) (*stri
 			UNION
 			SELECT provider FROM commentary WHERE match_id = ?)
 		ORDER BY provider = ? DESC, provider
-		LIMIT 1`, matchID, matchID, primary).Scan(&p)
+		LIMIT 1`, matchID, matchID, src.Primary).Scan(&p)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil
 	}

@@ -18,6 +18,9 @@ func main() {
 	dbPath := flag.String("db", "aggregator.db", "SQLite database file")
 	primary := flag.String("primary", "provider-a", "provider that serves the match whenever it has data")
 	flag.Parse()
+	if !server.KnownProvider(*primary) {
+		log.Fatalf("-primary must be provider-a or provider-b, got %q", *primary)
+	}
 
 	st, err := store.Open(*dbPath)
 	if err != nil {

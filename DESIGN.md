@@ -334,7 +334,7 @@ The spec's suggested routes, unchanged:
 | `GET /matches/{id}/score` | Status, innings, runs, wickets, overs as flat fields |
 | `GET /matches/{id}/commentary` | One entry per ball, ascending by `sequence`, newest applied revision |
 
-- **Precedence** is applied to every response, and `source` names the provider. On the per-match routes, `?provider=provider-a` or `?provider=provider-b` overrides it. This is an inspection aid: in the full demo A always has data, so B's stored state would otherwise never be visible.
+- **Precedence** is applied to every response, and `source` names the provider. On the per-match routes, `?provider=provider-a` or `?provider=provider-b` overrides it. This is an inspection aid: in the full demo A always has data, so B's stored state would otherwise never be visible. Overriding to a provider with no data yet returns that provider with a `null` score and empty commentary.
 - **Times.** `asOf` is the provider's timestamp, shown and never compared. `receivedAt` is our clock. The gap between them is the ingestion lag.
 - **Commentary** returns the full list with each ball's `revision`, so a client can see a correction. There is no pagination at about 500 balls per match. A cursor by sequence would also break if the source ever switched, since sequences are per provider.
 - **One read transaction per request** on the reader pool, so the source choice and the data come from the same moment, even if A's first message lands mid-request.

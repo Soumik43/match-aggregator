@@ -1,10 +1,18 @@
+x-app: &app
+  build: .
+  image: match-aggregator
+
 services:
   aggregator:
-    build: .
-    image: match-aggregator
+    <<: *app
     command: ["aggregator", "-addr", ":8080", "-db", "/data/aggregator.db"]
     ports: ["8080:8080"]
     volumes: ["data:/data"]
+
+  mockpush:
+    <<: *app
+    command: ["mockpush", "-url", "http://aggregator:8080/webhooks/provider-a"]
+    depends_on: [aggregator]
 
 volumes:
   data:

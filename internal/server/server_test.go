@@ -37,14 +37,23 @@ type pushResult struct {
 
 func push(t *testing.T, srv *httptest.Server, body []byte) (int, pushResult) {
 	t.Helper()
-	resp, err := http.Post(srv.URL+"/webhooks/provider-a", "application/json", bytes.NewReader(body))
+	code, res, err := post(srv, body)
 	if err != nil {
 		t.Fatal(err)
 	}
+	return code, res
+}
+
+// post is push without t, so it is safe to call from goroutines other than the test's own.
+func post(srv *httptest.Server, body []byte) (int, pushResult, error) {
+	resp, err := http.Post(srv.URL+"/webhooks/provider-a", "application/json", bytes.NewReader(body))
+	if err != nil {
+		return 0, pushResult{}, err
+	}
 	defer resp.Body.Close()
 	var res pushResult
-	json.NewDecoder(resp.Body).Decode(&res)
-	return resp.StatusCode, res
+	err = json.NewDecoder(resp.Body).Decode(&res)
+	return resp.StatusCode, res, err
 }
 
 func get(t *testing.T, srv *httptest.Server, path string, v any) int {

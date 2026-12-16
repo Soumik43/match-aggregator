@@ -6,6 +6,8 @@ Both providers are mocked with deterministic scripts, so every scenario in the s
 
 **Requirements:** Docker with Compose. Go 1.27+ only to run the tests or binaries outside Docker.
 
+**Fastest way to try it:** run `docker compose up --build -d aggregator mockpoll`, import [the Postman collection](#postman), and run it with the Collection Runner. Every request checks its own result.
+
 ## Quick start
 
 ```bash

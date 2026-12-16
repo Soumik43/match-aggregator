@@ -2,7 +2,7 @@
 
 A Go service that ingests one live cricket match from a push provider (A) and a polling provider (B), stores both in SQLite, and serves one read API.
 
-This is the short version. [DECISIONS.md](DECISIONS.md) records every decision and the thought process behind it: the approaches weighed for each, why one was chosen, and why the others were rejected.
+**PS. This is the short version. [DECISIONS.md](DECISIONS.md) records every decision that I've taken (with the triage of LLM) and the actual thought process behind it breaking it down step by step, and the approaches weighed for each, why each was chosen, and why the others were rejected.**
 
 ## System shape
 

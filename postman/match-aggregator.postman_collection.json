@@ -1,0 +1,963 @@
+{
+  "info": {
+    "name": "Live match aggregator",
+    "description": "Requests for the aggregator's client API, Provider A's webhook and the Provider B mock.\n\nFolder 2 replays the spec's worked example and asserts what each delivery applies. Its assertions expect a database with no Provider A data, so run it after `docker compose down -v` and `docker compose up --build -d aggregator mockpoll`, then use the Collection Runner on that folder.",
+    "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
+  },
+  "variable": [
+    {
+      "key": "baseUrl",
+      "value": "http://localhost:8080"
+    },
+    {
+      "key": "providerBUrl",
+      "value": "http://localhost:8081"
+    },
+    {
+      "key": "matchId",
+      "value": "match-1001"
+    }
+  ],
+  "item": [
+    {
+      "name": "1. Client API",
+      "item": [
+        {
+          "name": "List matches",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"lists match-1001\", () => pm.expect(pm.response.json().matches[0].id).to.eql(\"match-1001\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/matches",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "matches"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Match summary",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"id\", () => pm.expect(pm.response.json().id).to.eql(\"match-1001\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/matches/{{matchId}}",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "matches",
+                "{{matchId}}"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Score",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"matchId\", () => pm.expect(pm.response.json().matchId).to.eql(\"match-1001\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/matches/{{matchId}}/score",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "matches",
+                "{{matchId}}",
+                "score"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Commentary",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"items is a list\", () => pm.expect(Array.isArray(pm.response.json().items)).to.eql(true));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/matches/{{matchId}}/commentary",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "matches",
+                "{{matchId}}",
+                "commentary"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Score from Provider B only",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"source\", () => pm.expect(pm.response.json().source).to.eql(\"provider-b\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/matches/{{matchId}}/score?provider=provider-b",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "matches",
+                "{{matchId}}",
+                "score"
+              ],
+              "query": [
+                {
+                  "key": "provider",
+                  "value": "provider-b"
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Commentary from Provider B only",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"source\", () => pm.expect(pm.response.json().source).to.eql(\"provider-b\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/matches/{{matchId}}/commentary?provider=provider-b",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "matches",
+                "{{matchId}}",
+                "commentary"
+              ],
+              "query": [
+                {
+                  "key": "provider",
+                  "value": "provider-b"
+                }
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Unknown match (404)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 404\", () => pm.response.to.have.status(404));",
+                  "pm.test(\"error\", () => pm.expect(pm.response.json().error).to.eql(\"match not found\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/matches/match-9999",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "matches",
+                "match-9999"
+              ]
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "2. Provider A webhook: worked example",
+      "description": "Run in order against a database with no Provider A data.",
+      "item": [
+        {
+          "name": "1. ordered delivery: d1",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"duplicate is false\", () => pm.expect(r.duplicate).to.eql(false));",
+                  "pm.test(\"snapshotApplied is true\", () => pm.expect(r.snapshotApplied).to.eql(true));",
+                  "pm.test(\"commentaryApplied is true\", () => pm.expect(r.commentaryApplied).to.eql(true));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/webhooks/provider-a",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "webhooks",
+                "provider-a"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"provider\": \"provider-a\",\n  \"deliveryId\": \"d1\",\n  \"occurredAt\": \"2026-10-22T14:00:00.000Z\",\n  \"providerMatchId\": \"a-match-1001\",\n  \"snapshot\": {\n    \"sequence\": 1,\n    \"revision\": 1,\n    \"status\": \"live\",\n    \"innings\": 1,\n    \"runs\": 4,\n    \"wickets\": 0,\n    \"overs\": \"0.4\"\n  },\n  \"commentary\": {\n    \"ballId\": \"b1\",\n    \"sequence\": 1,\n    \"revision\": 1,\n    \"innings\": 1,\n    \"over\": 0,\n    \"ball\": 4,\n    \"text\": \"four\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "2. ordered delivery: d2",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"duplicate is false\", () => pm.expect(r.duplicate).to.eql(false));",
+                  "pm.test(\"snapshotApplied is true\", () => pm.expect(r.snapshotApplied).to.eql(true));",
+                  "pm.test(\"commentaryApplied is true\", () => pm.expect(r.commentaryApplied).to.eql(true));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/webhooks/provider-a",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "webhooks",
+                "provider-a"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"provider\": \"provider-a\",\n  \"deliveryId\": \"d2\",\n  \"occurredAt\": \"2026-10-22T14:00:30.000Z\",\n  \"providerMatchId\": \"a-match-1001\",\n  \"snapshot\": {\n    \"sequence\": 2,\n    \"revision\": 1,\n    \"status\": \"live\",\n    \"innings\": 1,\n    \"runs\": 4,\n    \"wickets\": 1,\n    \"overs\": \"0.5\"\n  },\n  \"commentary\": {\n    \"ballId\": \"b2\",\n    \"sequence\": 2,\n    \"revision\": 1,\n    \"innings\": 1,\n    \"over\": 0,\n    \"ball\": 5,\n    \"text\": \"out\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "3. repeated deliveryId: d2 again",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"duplicate is true\", () => pm.expect(r.duplicate).to.eql(true));",
+                  "pm.test(\"snapshotApplied is false\", () => pm.expect(r.snapshotApplied).to.eql(false));",
+                  "pm.test(\"commentaryApplied is false\", () => pm.expect(r.commentaryApplied).to.eql(false));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/webhooks/provider-a",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "webhooks",
+                "provider-a"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"provider\": \"provider-a\",\n  \"deliveryId\": \"d2\",\n  \"occurredAt\": \"2026-10-22T14:00:30.000Z\",\n  \"providerMatchId\": \"a-match-1001\",\n  \"snapshot\": {\n    \"sequence\": 2,\n    \"revision\": 1,\n    \"status\": \"live\",\n    \"innings\": 1,\n    \"runs\": 4,\n    \"wickets\": 1,\n    \"overs\": \"0.5\"\n  },\n  \"commentary\": {\n    \"ballId\": \"b2\",\n    \"sequence\": 2,\n    \"revision\": 1,\n    \"innings\": 1,\n    \"over\": 0,\n    \"ball\": 5,\n    \"text\": \"out\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "4. out of order: d4 before d3",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"duplicate is false\", () => pm.expect(r.duplicate).to.eql(false));",
+                  "pm.test(\"snapshotApplied is true\", () => pm.expect(r.snapshotApplied).to.eql(true));",
+                  "pm.test(\"commentaryApplied is true\", () => pm.expect(r.commentaryApplied).to.eql(true));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/webhooks/provider-a",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "webhooks",
+                "provider-a"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"provider\": \"provider-a\",\n  \"deliveryId\": \"d4\",\n  \"occurredAt\": \"2026-10-22T14:01:30.000Z\",\n  \"providerMatchId\": \"a-match-1001\",\n  \"snapshot\": {\n    \"sequence\": 4,\n    \"revision\": 1,\n    \"status\": \"live\",\n    \"innings\": 1,\n    \"runs\": 10,\n    \"wickets\": 1,\n    \"overs\": \"1.1\"\n  },\n  \"commentary\": {\n    \"ballId\": \"b4\",\n    \"sequence\": 4,\n    \"revision\": 1,\n    \"innings\": 1,\n    \"over\": 1,\n    \"ball\": 1,\n    \"text\": \"Pushed into the gap, they run two.\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "5. delayed older snapshot: d3",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"duplicate is false\", () => pm.expect(r.duplicate).to.eql(false));",
+                  "pm.test(\"snapshotApplied is false\", () => pm.expect(r.snapshotApplied).to.eql(false));",
+                  "pm.test(\"commentaryApplied is true\", () => pm.expect(r.commentaryApplied).to.eql(true));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/webhooks/provider-a",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "webhooks",
+                "provider-a"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"provider\": \"provider-a\",\n  \"deliveryId\": \"d3\",\n  \"occurredAt\": \"2026-10-22T14:01:00.000Z\",\n  \"providerMatchId\": \"a-match-1001\",\n  \"snapshot\": {\n    \"sequence\": 3,\n    \"revision\": 1,\n    \"status\": \"live\",\n    \"innings\": 1,\n    \"runs\": 8,\n    \"wickets\": 1,\n    \"overs\": \"1.0\"\n  },\n  \"commentary\": {\n    \"ballId\": \"b3\",\n    \"sequence\": 3,\n    \"revision\": 1,\n    \"innings\": 1,\n    \"over\": 0,\n    \"ball\": 6,\n    \"text\": \"Driven through cover for four.\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "6. commentary correction: d5, b2 revision 2",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"duplicate is false\", () => pm.expect(r.duplicate).to.eql(false));",
+                  "pm.test(\"snapshotApplied is false\", () => pm.expect(r.snapshotApplied).to.eql(false));",
+                  "pm.test(\"commentaryApplied is true\", () => pm.expect(r.commentaryApplied).to.eql(true));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/webhooks/provider-a",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "webhooks",
+                "provider-a"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"provider\": \"provider-a\",\n  \"deliveryId\": \"d5\",\n  \"occurredAt\": \"2026-10-22T14:01:45.000Z\",\n  \"providerMatchId\": \"a-match-1001\",\n  \"snapshot\": {\n    \"sequence\": 4,\n    \"revision\": 1,\n    \"status\": \"live\",\n    \"innings\": 1,\n    \"runs\": 10,\n    \"wickets\": 1,\n    \"overs\": \"1.1\"\n  },\n  \"commentary\": {\n    \"ballId\": \"b2\",\n    \"sequence\": 2,\n    \"revision\": 2,\n    \"innings\": 1,\n    \"over\": 0,\n    \"ball\": 5,\n    \"text\": \"out, review stays out\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "7. score correction: d6, snapshot (4, 2)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"duplicate is false\", () => pm.expect(r.duplicate).to.eql(false));",
+                  "pm.test(\"snapshotApplied is true\", () => pm.expect(r.snapshotApplied).to.eql(true));",
+                  "pm.test(\"commentaryApplied is false\", () => pm.expect(r.commentaryApplied).to.eql(false));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/webhooks/provider-a",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "webhooks",
+                "provider-a"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"provider\": \"provider-a\",\n  \"deliveryId\": \"d6\",\n  \"occurredAt\": \"2026-10-22T14:02:00.000Z\",\n  \"providerMatchId\": \"a-match-1001\",\n  \"snapshot\": {\n    \"sequence\": 4,\n    \"revision\": 2,\n    \"status\": \"live\",\n    \"innings\": 1,\n    \"runs\": 11,\n    \"wickets\": 1,\n    \"overs\": \"1.1\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "8. status change: d7, snapshot only",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "const r = pm.response.json();",
+                  "pm.test(\"duplicate is false\", () => pm.expect(r.duplicate).to.eql(false));",
+                  "pm.test(\"snapshotApplied is true\", () => pm.expect(r.snapshotApplied).to.eql(true));",
+                  "pm.test(\"commentaryApplied is false\", () => pm.expect(r.commentaryApplied).to.eql(false));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/webhooks/provider-a",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "webhooks",
+                "provider-a"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"provider\": \"provider-a\",\n  \"deliveryId\": \"d7\",\n  \"occurredAt\": \"2026-10-22T14:02:30.000Z\",\n  \"providerMatchId\": \"a-match-1001\",\n  \"snapshot\": {\n    \"sequence\": 5,\n    \"revision\": 1,\n    \"status\": \"innings_break\",\n    \"innings\": 1,\n    \"runs\": 11,\n    \"wickets\": 1,\n    \"overs\": \"1.1\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "9. Check: score after the worked example",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "const s = pm.response.json();",
+                  "pm.test(\"served by provider-a\", () => pm.expect(s.source).to.eql(\"provider-a\"));",
+                  "pm.test(\"innings_break at 11/1 in 1.1\", () => pm.expect([s.status, s.runs, s.wickets, s.overs]).to.eql([\"innings_break\", 11, 1, \"1.1\"]));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/matches/{{matchId}}/score",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "matches",
+                "{{matchId}}",
+                "score"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "10. Check: commentary after the worked example",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "const items = pm.response.json().items;",
+                  "pm.test(\"balls in sequence order\", () => pm.expect(items.map(i => i.ballId)).to.eql([\"b1\", \"b2\", \"b3\", \"b4\"]));",
+                  "pm.test(\"b2 corrected to revision 2\", () => pm.expect([items[1].revision, items[1].text]).to.eql([2, \"out, review stays out\"]));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{baseUrl}}/matches/{{matchId}}/commentary",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "matches",
+                "{{matchId}}",
+                "commentary"
+              ]
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "3. Provider A webhook: rejected payloads",
+      "item": [
+        {
+          "name": "Missing deliveryId (400)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 400\", () => pm.response.to.have.status(400));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/webhooks/provider-a",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "webhooks",
+                "provider-a"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"provider\": \"provider-a\",\n  \"occurredAt\": \"2026-10-22T14:00:00.000Z\",\n  \"providerMatchId\": \"a-match-1001\",\n  \"snapshot\": {\n    \"sequence\": 1,\n    \"revision\": 1,\n    \"status\": \"live\",\n    \"innings\": 1,\n    \"runs\": 4,\n    \"wickets\": 0,\n    \"overs\": \"0.4\"\n  },\n  \"commentary\": {\n    \"ballId\": \"b1\",\n    \"sequence\": 1,\n    \"revision\": 1,\n    \"innings\": 1,\n    \"over\": 0,\n    \"ball\": 4,\n    \"text\": \"four\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Snapshot revision 0 (400)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 400\", () => pm.response.to.have.status(400));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/webhooks/provider-a",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "webhooks",
+                "provider-a"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"provider\": \"provider-a\",\n  \"deliveryId\": \"bad-1\",\n  \"occurredAt\": \"2026-10-22T14:00:00.000Z\",\n  \"providerMatchId\": \"a-match-1001\",\n  \"snapshot\": {\n    \"sequence\": 1,\n    \"revision\": 0,\n    \"status\": \"live\",\n    \"innings\": 1,\n    \"runs\": 4,\n    \"wickets\": 0,\n    \"overs\": \"0.4\"\n  },\n  \"commentary\": {\n    \"ballId\": \"b1\",\n    \"sequence\": 1,\n    \"revision\": 1,\n    \"innings\": 1,\n    \"over\": 0,\n    \"ball\": 4,\n    \"text\": \"four\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Unknown providerMatchId (422)",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 422\", () => pm.response.to.have.status(422));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [
+              {
+                "key": "Content-Type",
+                "value": "application/json"
+              }
+            ],
+            "url": {
+              "raw": "{{baseUrl}}/webhooks/provider-a",
+              "host": [
+                "{{baseUrl}}"
+              ],
+              "path": [
+                "webhooks",
+                "provider-a"
+              ]
+            },
+            "body": {
+              "mode": "raw",
+              "raw": "{\n  \"provider\": \"provider-a\",\n  \"deliveryId\": \"bad-2\",\n  \"occurredAt\": \"2026-10-22T14:00:00.000Z\",\n  \"providerMatchId\": \"a-match-9999\",\n  \"snapshot\": {\n    \"sequence\": 1,\n    \"revision\": 1,\n    \"status\": \"live\",\n    \"innings\": 1,\n    \"runs\": 4,\n    \"wickets\": 0,\n    \"overs\": \"0.4\"\n  },\n  \"commentary\": {\n    \"ballId\": \"b1\",\n    \"sequence\": 1,\n    \"revision\": 1,\n    \"innings\": 1,\n    \"over\": 0,\n    \"ball\": 4,\n    \"text\": \"four\"\n  }\n}",
+              "options": {
+                "raw": {
+                  "language": "json"
+                }
+              }
+            }
+          },
+          "response": []
+        }
+      ]
+    },
+    {
+      "name": "4. Provider B mock",
+      "item": [
+        {
+          "name": "Provider B score",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200 or 503\", () => pm.expect([200, 503].includes(pm.response.code)).to.eql(true));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{providerBUrl}}/provider/matches/b-match-1001/score",
+              "host": [
+                "{{providerBUrl}}"
+              ],
+              "path": [
+                "provider",
+                "matches",
+                "b-match-1001",
+                "score"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Provider B commentary",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200 or 503\", () => pm.expect([200, 503].includes(pm.response.code)).to.eql(true));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{providerBUrl}}/provider/matches/b-match-1001/commentary",
+              "host": [
+                "{{providerBUrl}}"
+              ],
+              "path": [
+                "provider",
+                "matches",
+                "b-match-1001",
+                "commentary"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Current step",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"reports a step\", () => pm.expect(typeof pm.response.json().step).to.eql(\"number\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "GET",
+            "header": [],
+            "url": {
+              "raw": "{{providerBUrl}}/provider/control",
+              "host": [
+                "{{providerBUrl}}"
+              ],
+              "path": [
+                "provider",
+                "control"
+              ]
+            }
+          },
+          "response": []
+        },
+        {
+          "name": "Advance one step",
+          "event": [
+            {
+              "listen": "test",
+              "script": {
+                "type": "text/javascript",
+                "exec": [
+                  "pm.test(\"status 200\", () => pm.response.to.have.status(200));",
+                  "pm.test(\"reports a step\", () => pm.expect(typeof pm.response.json().step).to.eql(\"number\"));"
+                ]
+              }
+            }
+          ],
+          "request": {
+            "method": "POST",
+            "header": [],
+            "url": {
+              "raw": "{{providerBUrl}}/provider/control/next",
+              "host": [
+                "{{providerBUrl}}"
+              ],
+              "path": [
+                "provider",
+                "control",
+                "next"
+              ]
+            }
+          },
+          "response": []
+        }
+      ]
+    }
+  ]
+}

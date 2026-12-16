@@ -1,18 +1,10 @@
 # Live match aggregator
 
-A Go backend that ingests one live cricket match from two providers and serves one read API:
+A Go backend that ingests one live cricket match from two providers and serves one read API. Provider A pushes webhooks that may be repeated, delayed, out of order or corrected. Provider B is polled every 2 seconds and sometimes returns stale data or `503`. The aggregator stores both in SQLite, enforces the sequence, revision and duplicate rules atomically in the database, and serves one score and commentary list from a configured primary provider.
 
-- **Provider A pushes** webhook events, which may be repeated, delayed, out of order or corrected.
-- **Provider B is polled** every 2 seconds, and sometimes returns stale data or `503`.
+Both providers are mocked with deterministic scripts, so every scenario in the spec replays exactly. [DESIGN.md](DESIGN.md) is the three-page design; [DECISIONS.md](DECISIONS.md) records every decision and the thought process behind it.
 
-The aggregator stores what both send in SQLite, applies the spec's sequence, revision and duplicate rules atomically in the database, and serves a single score and commentary list using a configured primary provider.
-
-Both providers are mocked with deterministic scripts, so every scenario in the spec can be replayed exactly. [DESIGN.md](DESIGN.md) summarises the design in three pages, and [DECISIONS.md](DECISIONS.md) records every decision with the thought process behind it.
-
-## Requirements
-
-- Docker with Compose, for the demo and for running the tests without Go.
-- Go 1.27 or newer, only to run the tests or the binaries outside Docker.
+**Requirements:** Docker with Compose. Go 1.27+ only to run the tests or binaries outside Docker.
 
 ## Quick start
 
@@ -20,91 +12,59 @@ Both providers are mocked with deterministic scripts, so every scenario in the s
 docker compose up --build
 ```
 
-This starts three containers:
-
 | Service | Port | What it does |
 |---|---|---|
-| `aggregator` | 8080 | The service. Receives A's webhooks, polls B, stores both in `/data/aggregator.db` on a Docker volume, and serves the client API. |
+| `aggregator` | 8080 | The service. Receives A's webhooks, polls B, stores both on a Docker volume, serves the client API. |
 | `mockpoll` | 8081 | Mock Provider B. Moves through its 6-step timeline, one step every 5 s. |
-| `mockpush` | | Mock Provider A. Sends its 8 webhook events one per second, prints what the aggregator applied for each, then exits. |
+| `mockpush` | | Mock Provider A. Sends its 8 events one per second, printing what each applied, then exits. |
 
-After about 30 seconds both scripts have finished. In another terminal:
-
-```bash
-curl -s localhost:8080/matches
-```
+After about 30 seconds, in another terminal:
 
 ```bash
-curl -s localhost:8080/matches/match-1001/commentary
+curl -s localhost:8080/matches                                        # innings_break, 11/1, source provider-a
+curl -s localhost:8080/matches/match-1001/commentary                  # b1 b2 b3 b4, b2 corrected
+curl -s 'localhost:8080/matches/match-1001/score?provider=provider-b' # what B sent: 106/2
 ```
 
-Provider A is the primary, so these show A's data: `innings_break` at 11/1, and balls `b1 b2 b3 b4` with `b2` corrected. To see what B sent:
+Stop with Ctrl-C, then `docker compose down -v` to delete the stored data.
 
-```bash
-curl -s 'localhost:8080/matches/match-1001/score?provider=provider-b'
-```
-
-To stop, and to delete the stored data:
-
-```bash
-docker compose down -v
-```
-
-## Running the tests
-
-With Go installed:
+## Tests
 
 ```bash
 go test -race ./...
 ```
 
-Without Go, inside the official Go image:
+Without Go installed:
 
 ```bash
 docker run --rm -v "$PWD":/src -w /src golang:1.27 go test -race ./...
 ```
 
-Every test drives the real HTTP handlers against a real SQLite file in a temporary directory, and checks results through the client API. The mocks' own scripts are the test fixtures.
+Tests drive the real HTTP handlers against a real SQLite file and check results through the client API. The mocks' scripts are the fixtures.
 
 | Required case | Test |
 |---|---|
-| Ordered ingestion | `TestPushWorkedExample`, steps 1 and 2 |
-| Duplicate push delivery | `TestPushWorkedExample` step 3, and `TestRepeatedDeliveryIDWithDifferentBodyChangesNothing` |
-| Older snapshot after a newer one, with the late ball still in sequence order | `TestPushWorkedExample`, steps 4 and 5 |
-| Commentary correction | `TestPushWorkedExample` step 6, and `TestCommentaryEqualOrLowerRevisionKeepsText` |
-| Repeated identical polls | `TestPollScenario`: every step is polled twice, and step 1 repeats step 0 |
+| Ordered ingestion | `TestPushWorkedExample`, steps 1–2 |
+| Duplicate push delivery | `TestPushWorkedExample` step 3; `TestRepeatedDeliveryIDWithDifferentBodyChangesNothing` |
+| Older snapshot after a newer one, late ball still in order | `TestPushWorkedExample`, steps 4–5 |
+| Commentary correction | `TestPushWorkedExample` step 6; `TestCommentaryEqualOrLowerRevisionKeepsText` |
+| Repeated identical polls | `TestPollScenario` (every step polled twice) |
 | Stale poll | `TestPollScenario`, step 3 |
-| Provider error leaves the last good state | `TestPollScenario` step 4, and `TestPollFailuresWriteNothingAndStayIndependent` |
+| Provider error keeps the last good state | `TestPollScenario` step 4; `TestPollFailuresWriteNothingAndStayIndependent` |
 | Restart against the same database | `TestRestartAgainstTheSameDatabaseKeepsEverything` |
 
-Also covered:
-
-- concurrent writes (`TestConcurrentWritesStillFollowTheRules`)
-- provider precedence (`TestPrimaryServesWheneverItHasData`, `TestPrecedenceFallsBackAndOverrideIsHonoured`)
-- rejected payloads (`TestWebhookRejectsWithoutStoring`)
-- the push mock's resend behaviour (`internal/mock/mock_test.go`)
+Also covered: concurrent writes, provider precedence, rejected payloads, and the push mock's resends.
 
 ## Checking each scenario by hand
 
-This walkthrough steps Provider B manually, then lets Provider A push, then restarts the aggregator.
-
-1. Start the aggregator and Provider B, with B's timer off and without A:
+1. Start the aggregator and Provider B with B's timer off, and read the score. A has sent nothing, so B serves 98/2:
 
    ```bash
    POLL_AUTO=0 docker compose up --build -d aggregator mockpoll
-   ```
-
-2. A has sent nothing, so B serves. Expect `"source":"provider-b"`, 98/2 in 12.4, and balls 76 and 77:
-
-   ```bash
    curl -s localhost:8080/matches/match-1001/score
    ```
 
-   ```bash
-   curl -s localhost:8080/matches/match-1001/commentary
-   ```
-
-3. Advance B one step at a time. Wait 2 seconds after each step for the next poll, then repeat the two reads above.
+2. Advance B one step at a time, waiting about 2 s for the next poll, then read the score and commentary again:
 
    ```bash
    curl -s -X POST localhost:8081/provider/control/next
@@ -112,172 +72,86 @@ This walkthrough steps Provider B manually, then lets Provider A push, then rest
 
    | After step | Expected |
    |---|---|
-   | 1, unchanged response | Same as before, still two balls |
-   | 2, newer score and new ball | 102/2 in 12.5, ball 78 added |
-   | 3, stale score with a later `asOf` | Still 102/2; the stale 95/2 is ignored |
-   | 4, `503` | Still 102/2; `docker compose logs aggregator` shows the `503`s |
-   | 5, recovery | 106/2 in 12.6, ball 79 added, ball 77 at revision 2 |
+   | 1, unchanged | Still 98/2, still two balls |
+   | 2, newer | 102/2, ball 78 added |
+   | 3, stale with a later `asOf` | Still 102/2 |
+   | 4, `503` | Still 102/2; `docker compose logs aggregator` shows the error |
+   | 5, recovery | 106/2, ball 79 added, ball 77 at revision 2 |
 
-4. Let A push its 8 events and watch what each one applied:
+3. Let A push. Step 3 reports `"duplicate":true`; step 5 reports `"snapshotApplied":false,"commentaryApplied":true`. A then serves 11/1 with `b2` reading "out, review stays out":
 
    ```bash
    docker compose run --rm mockpush
-   ```
-
-   Step 3 reports `"duplicate":true`. Step 5 reports `"snapshotApplied":false,"commentaryApplied":true`: the delayed snapshot is ignored but its ball is kept. A now has data, so it serves:
-
-   ```bash
-   curl -s localhost:8080/matches/match-1001
-   ```
-
-   ```bash
    curl -s localhost:8080/matches/match-1001/commentary
    ```
 
-   Expect `innings_break` at 11/1, and balls `b1 b2 b3 b4` with `b2` at revision 2 reading "out, review stays out". B's data is still there behind `?provider=provider-b`.
-
-5. Restart the aggregator against the same database, and read again. Everything is unchanged:
+4. Restart against the same database; nothing changes. Replay A; all 8 events report `"duplicate":true`:
 
    ```bash
    docker compose restart aggregator
-   ```
-
-   ```bash
    curl -s localhost:8080/matches
-   ```
-
-6. Replay A's whole script. Every event now reports `"duplicate":true`, and nothing changes:
-
-   ```bash
    docker compose run --rm mockpush
    ```
 
-7. Clean up:
-
-   ```bash
-   docker compose down -v
-   ```
+5. Clean up with `docker compose down -v`.
 
 ## API
 
-The aggregator runs on port 8080. The match id clients see is `match-1001`.
+The aggregator listens on port 8080; the client match id is `match-1001`.
 
 | Route | Returns |
 |---|---|
-| `GET /matches` | Every known match: id, status, source, and score (or `null`) |
-| `GET /matches/{id}` | One match in the same shape |
-| `GET /matches/{id}/score` | Status, innings, runs, wickets, overs, `asOf` (provider time) and `receivedAt` (ours) |
-| `GET /matches/{id}/commentary` | One entry per ball, ascending by sequence, at its newest revision |
+| `GET /matches` | Every match: id, status, source, score or `null` |
+| `GET /matches/{id}` | One match, same shape |
+| `GET /matches/{id}/score` | Status, innings, runs, wickets, overs, `asOf` (provider time), `receivedAt` (ours) |
+| `GET /matches/{id}/commentary` | One entry per ball, by sequence, at its newest revision |
 | `POST /webhooks/provider-a` | Provider A's webhook |
 
-- **Unknown id:** returns `404`.
-- **Before any data:** a known match reads as `"status":"scheduled"` with a `null` score and an empty commentary list.
-- **Inspecting one provider:** the per-match routes accept `?provider=provider-a` or `?provider=provider-b` to read that provider's data regardless of precedence.
-
-```bash
-curl -s localhost:8080/matches
-```
+An unknown id returns `404`. A match with no data yet reads as `scheduled` with a `null` score and empty commentary. The per-match routes accept `?provider=provider-a` or `?provider=provider-b` to read one provider regardless of precedence.
 
 ```bash
 curl -s localhost:8080/matches/match-1001
-```
-
-```bash
 curl -s localhost:8080/matches/match-1001/score
-```
-
-```bash
-curl -s localhost:8080/matches/match-1001/commentary
-```
-
-```bash
 curl -s 'localhost:8080/matches/match-1001/commentary?provider=provider-b'
-```
-
-Sending a webhook yourself:
-
-```bash
 curl -s -X POST localhost:8080/webhooks/provider-a -H 'Content-Type: application/json' -d '{"provider":"provider-a","deliveryId":"manual-1","occurredAt":"2026-10-22T14:05:00.000Z","providerMatchId":"a-match-1001","snapshot":{"sequence":100,"revision":1,"status":"live","innings":1,"runs":120,"wickets":3,"overs":"15.2"},"commentary":{"ballId":"inn1-15.2","sequence":100,"revision":1,"innings":1,"over":15,"ball":2,"text":"Edged and taken at slip."}}'
 ```
 
-What the webhook's response codes mean:
+The webhook answers `200` once the data is durably stored, now or earlier; `400` or `422` for a payload it rejects; and a `5xx` or timeout means resend the same `deliveryId`, which is always safe. Full contract: [DESIGN.md](DESIGN.md#push-path).
 
-| Response | Meaning |
-|---|---|
-| `200` | Durably stored, now or on an earlier delivery. The body says whether it was a duplicate and which parts were applied. |
-| `400` | Invalid payload. Nothing stored; don't resend unchanged. |
-| `422` | Unknown `providerMatchId`. Nothing stored. |
-| `5xx` or timeout | Resend the same `deliveryId`. Resending is always safe. |
+Provider B's mock on port 8081 serves `/provider/matches/b-match-1001/score` and `/commentary`, shows its step at `GET /provider/control`, and advances with `POST /provider/control/next`.
 
-Full contract: [DESIGN.md, Push path](DESIGN.md#push-path).
+## Postman
 
-Provider B mock, on port 8081:
+Import [postman/match-aggregator.postman_collection.json](postman/match-aggregator.postman_collection.json). It covers every route, Provider A's webhook and the Provider B mock, and each request carries assertions. Folder 2 replays the spec's worked example and checks what each delivery applies, so run it with the Collection Runner against a database with no Provider A data:
 
 ```bash
-curl -s localhost:8081/provider/matches/b-match-1001/score
-```
-
-```bash
-curl -s localhost:8081/provider/matches/b-match-1001/commentary
-```
-
-```bash
-curl -s localhost:8081/provider/control
-```
-
-```bash
-curl -s -X POST localhost:8081/provider/control/next
+docker compose down -v && docker compose up --build -d aggregator mockpoll
 ```
 
 ## Running without Docker
 
-Each in its own terminal, from the repository root. The defaults line up, and the database is written to `./aggregator.db`.
+In three terminals, from the repository root. The defaults point the three at each other, and the database is written to `./aggregator.db`.
 
 ```bash
 go run ./cmd/mockpoll -auto 5s
-```
-
-```bash
 go run ./cmd/aggregator
-```
-
-```bash
 go run ./cmd/mockpush
 ```
 
-### Flags
-
-Run any binary with `-h` to list its flags.
-
-| Binary | Flag | Default | Meaning |
-|---|---|---|---|
-| `aggregator` | `-addr` | `:8080` | HTTP listen address |
-| | `-db` | `aggregator.db` | SQLite database file |
-| | `-primary` | `provider-a` | Provider that serves the match whenever it has data |
-| | `-provider-b-url` | `http://localhost:8081` | Provider B base URL; empty turns polling off |
-| | `-poll-interval` | `2s` | How often to poll Provider B |
-| `mockpush` | `-url` | `http://localhost:8080/webhooks/provider-a` | Webhook to send to |
-| | `-interval` | `1s` | Pause between events, and between resends |
-| `mockpoll` | `-addr` | `:8081` | HTTP listen address |
-| | `-auto` | `0` | Advance one step this often; `0` means only `POST /provider/control/next` advances |
+Any binary lists its flags with `-h`. The aggregator's are `-addr`, `-db`, `-primary` (default `provider-a`), `-provider-b-url` (empty turns polling off) and `-poll-interval` (default `2s`).
 
 ## Key decisions
 
-- **[SQLite](DESIGN.md#database)** in WAL mode with `synchronous=FULL`: one file, no server, and a webhook `200` means the data is on disk.
-- **[Rules enforced in SQL](DESIGN.md#concurrency):** each rule is one conditional upsert that applies only a strictly newer `(sequence, revision)` or a higher revision. This stays correct with any number of concurrent writers, not just one process.
-- **[Push deliveries are recorded](DESIGN.md#data-model)** in the same transaction as their data, so a repeated `deliveryId` changes nothing, even with a different body.
-- **[Polling](DESIGN.md#poll-path)** fetches score and commentary independently. Any error writes nothing, and an invalid response is rejected whole.
-- **[Precedence](DESIGN.md#provider-precedence-and-conflicts):** the configured primary (A) serves both score and commentary whenever it has data, otherwise B does. The two providers are never mixed.
-- **[No cache](DESIGN.md#caching):** reads are microsecond index lookups. DESIGN.md describes the path to heavy read traffic.
+- [SQLite](DESIGN.md#database) with WAL and `synchronous=FULL`: no server, and a webhook `200` means the data is on disk.
+- [Rules enforced in SQL](DESIGN.md#concurrency): each is one conditional upsert, correct with any number of concurrent writers.
+- [Push deliveries are recorded](DESIGN.md#data-model) with their data, so a repeated `deliveryId` changes nothing.
+- [Polling](DESIGN.md#poll-path) handles score and commentary independently; any error writes nothing.
+- [Precedence](DESIGN.md#provider-precedence-and-conflicts): the primary (A) serves whenever it has data, otherwise B; never mixed.
+- [No cache](DESIGN.md#caching): reads take microseconds. DESIGN.md covers heavy read traffic.
 
 ## Assumptions
 
-The full list is in [DESIGN.md](DESIGN.md#assumptions). The main ones:
-
-- One match is configured, as seed data; there is no API to add matches.
-- A known match with no snapshot yet reads as `scheduled`.
-- `occurredAt` and `asOf` are shown but never used to decide which data wins.
-- It runs as one process on one machine. Correctness doesn't depend on the single process, but the SQLite file must not be shared across machines.
+One seeded match and no API to add more; a match with no snapshot reads as `scheduled`; `occurredAt` and `asOf` are shown but never decide what wins; one process on one machine. The full list is in [DESIGN.md](DESIGN.md#assumptions).
 
 ## Project layout
 
@@ -289,4 +163,5 @@ internal/store    schema, and every sequence, revision and duplicate rule
 internal/server   webhook and client API handlers
 internal/poller   polls Provider B
 internal/mock     scenario fixtures and mock logic, shared with the tests
+postman/          Postman collection with assertions
 ```

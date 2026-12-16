@@ -6,9 +6,11 @@ import (
 	"log"
 	"net/http"
 	"os/signal"
+	"sync"
 	"syscall"
 	"time"
 
+	"github.com/soumik43/match-aggregator/internal/poller"
 	"github.com/soumik43/match-aggregator/internal/server"
 	"github.com/soumik43/match-aggregator/internal/store"
 )
@@ -17,6 +19,8 @@ func main() {
 	addr := flag.String("addr", ":8080", "HTTP listen address")
 	dbPath := flag.String("db", "aggregator.db", "SQLite database file")
 	primary := flag.String("primary", "provider-a", "provider that serves the match whenever it has data")
+	providerB := flag.String("provider-b-url", "http://localhost:8081", "Provider B base URL; empty disables polling")
+	pollEvery := flag.Duration("poll-interval", 2*time.Second, "how often to poll Provider B")
 	flag.Parse()
 	if !server.KnownProvider(*primary) {
 		log.Fatalf("-primary must be provider-a or provider-b, got %q", *primary)
@@ -30,6 +34,13 @@ func main() {
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
+
+	var polling sync.WaitGroup
+	if *providerB != "" {
+		p := poller.New(st, *providerB, log.Printf)
+		polling.Go(func() { p.Run(ctx, *pollEvery) })
+		log.Printf("polling %s every %s", *providerB, *pollEvery)
+	}
 
 	srv := &http.Server{
 		Addr:              *addr,
@@ -53,4 +64,5 @@ func main() {
 	if err := srv.Shutdown(shutdownCtx); err != nil {
 		log.Printf("shutdown: %v", err)
 	}
+	polling.Wait()
 }

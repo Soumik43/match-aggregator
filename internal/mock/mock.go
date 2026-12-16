@@ -30,8 +30,7 @@ func PushScenario() []PushStep {
 	return steps
 }
 
-// SendPush posts every scenario step to url in order, one per interval. Like a real
-// provider it resends the same body after a 5xx or a network error, and moves on after a 4xx.
+// SendPush posts each step in order, resending after a 5xx or network error and moving on after a 4xx.
 func SendPush(ctx context.Context, url string, interval time.Duration, logf func(string, ...any)) error {
 	client := &http.Client{Timeout: 5 * time.Second}
 	for i, step := range PushScenario() {

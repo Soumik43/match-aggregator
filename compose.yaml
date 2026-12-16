@@ -5,7 +5,7 @@ x-app: &app
 services:
   aggregator:
     <<: *app
-    command: ["aggregator", "-addr", ":8080", "-db", "/data/aggregator.db"]
+    command: ["aggregator", "-addr", ":8080", "-db", "/data/aggregator.db", "-provider-b-url", "http://mockpoll:8081"]
     ports: ["8080:8080"]
     volumes: ["data:/data"]
 
@@ -13,6 +13,13 @@ services:
     <<: *app
     command: ["mockpush", "-url", "http://aggregator:8080/webhooks/provider-a"]
     depends_on: [aggregator]
+
+  mockpoll:
+    <<: *app
+    command: ["mockpoll", "-addr", ":8081", "-auto", "5s"]
+    ports: ["8081:8081"]
+    # The mock has no signal handling of its own; init forwards SIGTERM so it stops at once.
+    init: true
 
 volumes:
   data:

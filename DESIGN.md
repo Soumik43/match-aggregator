@@ -389,7 +389,7 @@ The mock sends one step per `-interval` (default 1 s) to `-url` and prints the a
 
 ### Provider B (poll)
 
-The mock serves the current step until told to move on: `SetStep(n)` in tests, `POST /provider/control/next` by hand, or `-auto=5s` in the Docker demo. After the last step it stays there.
+The mock serves the current step until told to move on: `SetStep(n)` in tests, `POST /provider/control/next` by hand, or `-auto=5s` in the Docker demo. `GET /provider/control` shows the current step. After the last step it stays there.
 
 Rejected: advancing one step per GET (a read with side effects, so a reviewer's `curl` would shift the timeline) and advancing on a clock (which step the poller sees would depend on timing, so tests would be flaky).
 

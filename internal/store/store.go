@@ -168,6 +168,51 @@ func (s *Store) ApplyPush(ctx context.Context, provider, deliveryID, providerMat
 	return res, err
 }
 
+// ApplySnapshot applies one polled snapshot; an older or equal tuple changes nothing.
+func (s *Store) ApplySnapshot(ctx context.Context, provider, providerMatchID string, snap *Snapshot) (bool, error) {
+	if err := snap.validate(); err != nil {
+		return false, err
+	}
+	matchID, err := s.matchID(ctx, provider, providerMatchID)
+	if err != nil {
+		return false, err
+	}
+	var applied bool
+	err = s.write(ctx, func(tx *sql.Tx) error {
+		applied, err = upsertSnapshot(ctx, tx, matchID, provider, snap, timestamp())
+		return err
+	})
+	return applied, err
+}
+
+// ApplyCommentary applies a polled list in one transaction; one invalid item rejects the whole list.
+func (s *Store) ApplyCommentary(ctx context.Context, provider, providerMatchID string, balls []Ball) (int, error) {
+	for i := range balls {
+		if err := balls[i].validate(); err != nil {
+			return 0, fmt.Errorf("item %d: %w", i, err)
+		}
+	}
+	matchID, err := s.matchID(ctx, provider, providerMatchID)
+	if err != nil || len(balls) == 0 {
+		return 0, err
+	}
+	changed := 0
+	now := timestamp()
+	err = s.write(ctx, func(tx *sql.Tx) error {
+		for i := range balls {
+			ok, err := upsertBall(ctx, tx, matchID, provider, &balls[i], now)
+			if err != nil {
+				return err
+			}
+			if ok {
+				changed++
+			}
+		}
+		return nil
+	})
+	return changed, err
+}
+
 // A higher revision replaces every field; an equal or lower one leaves the row as it is.
 func upsertBall(ctx context.Context, tx *sql.Tx, matchID, provider string, b *Ball, now string) (bool, error) {
 	n, err := execN(ctx, tx, `
@@ -274,7 +319,16 @@ type Source struct {
 
 // Matches lists every configured client match id.
 func (s *Store) Matches(ctx context.Context) ([]string, error) {
-	rows, err := s.r.QueryContext(ctx, `SELECT DISTINCT match_id FROM match_map ORDER BY match_id`)
+	return s.column(ctx, `SELECT DISTINCT match_id FROM match_map ORDER BY match_id`)
+}
+
+// ProviderMatches lists the provider's own ids for every match it is configured for.
+func (s *Store) ProviderMatches(ctx context.Context, provider string) ([]string, error) {
+	return s.column(ctx, `SELECT provider_match_id FROM match_map WHERE provider = ? ORDER BY 1`, provider)
+}
+
+func (s *Store) column(ctx context.Context, query string, args ...any) ([]string, error) {
+	rows, err := s.r.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}

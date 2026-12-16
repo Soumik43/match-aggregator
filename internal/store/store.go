@@ -7,7 +7,6 @@ import (
 	_ "embed"
 	"errors"
 	"fmt"
-	"runtime"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -47,7 +46,6 @@ func Open(path string) (*Store, error) {
 		w.Close()
 		return nil, err
 	}
-	r.SetMaxOpenConns(runtime.NumCPU())
 	return &Store{w: w, r: r}, nil
 }
 

@@ -1,7 +1,6 @@
 package mock
 
 import (
-	"bytes"
 	_ "embed"
 	"encoding/json"
 	"net/http"
@@ -22,8 +21,8 @@ type PollStep struct {
 }
 
 type Response struct {
-	Status int             `json:"status"`
-	Body   json.RawMessage `json:"body"`
+	Status int `json:"status"`
+	Body   any `json:"body"`
 }
 
 func PollScenario() []PollStep {
@@ -31,20 +30,7 @@ func PollScenario() []PollStep {
 	if err := json.Unmarshal(pollJSON, &steps); err != nil {
 		panic("poll.json: " + err.Error()) // embedded at build time, so this is a programming error
 	}
-	for i := range steps {
-		steps[i].Score.Body = compact(steps[i].Score.Body)
-		steps[i].Commentary.Body = compact(steps[i].Commentary.Body)
-	}
 	return steps
-}
-
-// compact drops the fixture file's indentation, so responses look like a real provider's.
-func compact(body json.RawMessage) json.RawMessage {
-	var b bytes.Buffer
-	if json.Compact(&b, body) != nil {
-		return body
-	}
-	return b.Bytes()
 }
 
 // PollServer serves Provider B's endpoints from the current step, which only moves when told to.
@@ -112,10 +98,10 @@ func (p *PollServer) serve(w http.ResponseWriter, r *http.Request, pick func(Pol
 	}
 	resp := pick(p.steps[p.Step()])
 	w.WriteHeader(resp.Status)
-	if len(resp.Body) == 0 {
-		resp.Body = []byte(`{"error":"temporarily unavailable"}`)
+	if resp.Body == nil {
+		resp.Body = map[string]string{"error": "temporarily unavailable"}
 	}
-	w.Write(resp.Body)
+	json.NewEncoder(w).Encode(resp.Body)
 }
 
 func (p *PollServer) writeStep(w http.ResponseWriter, n int) {

@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"strings"
 	"time"
 )
 
@@ -49,7 +48,7 @@ func SendPush(ctx context.Context, url string, interval time.Duration, logf func
 				break
 			}
 			if err == nil {
-				err = fmt.Errorf("HTTP %d%s", status, strings.TrimRight(" "+body, " "))
+				err = fmt.Errorf("HTTP %d", status)
 			}
 			logf("%d. %-42s attempt %d failed (%v), resending", i+1, step.Name, attempt, err)
 			if err := sleep(ctx, interval); err != nil {

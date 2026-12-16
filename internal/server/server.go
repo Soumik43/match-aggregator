@@ -1,0 +1,97 @@
+// Package server exposes the Provider A webhook and the client read API.
+package server
+
+import (
+	"encoding/json"
+	"errors"
+	"log"
+	"net/http"
+
+	"github.com/soumik43/match-aggregator/internal/store"
+)
+
+const providerA = "provider-a"
+
+type server struct {
+	store   *store.Store
+	primary string
+}
+
+func New(st *store.Store, primary string) http.Handler {
+	s := &server{store: st, primary: primary}
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /webhooks/provider-a", s.pushA)
+	mux.HandleFunc("GET /matches/{id}/score", s.score)
+	return mux
+}
+
+type pushEvent struct {
+	Provider        string          `json:"provider"`
+	DeliveryID      string          `json:"deliveryId"`
+	OccurredAt      string          `json:"occurredAt"`
+	ProviderMatchID string          `json:"providerMatchId"`
+	Snapshot        *store.Snapshot `json:"snapshot"`
+}
+
+func (s *server) pushA(w http.ResponseWriter, r *http.Request) {
+	var ev pushEvent
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&ev); err != nil {
+		writeError(w, http.StatusBadRequest, "malformed JSON: "+err.Error())
+		return
+	}
+	switch {
+	case ev.Provider != providerA:
+		writeError(w, http.StatusBadRequest, `provider must be "provider-a"`)
+		return
+	case ev.DeliveryID == "":
+		writeError(w, http.StatusBadRequest, "deliveryId is required")
+		return
+	case ev.ProviderMatchID == "":
+		writeError(w, http.StatusBadRequest, "providerMatchId is required")
+		return
+	case ev.Snapshot == nil:
+		writeError(w, http.StatusBadRequest, "snapshot or commentary is required")
+		return
+	}
+	if ev.Snapshot != nil {
+		ev.Snapshot.AsOf = ev.OccurredAt
+	}
+	res, err := s.store.ApplyPush(r.Context(), providerA, ev.DeliveryID, ev.ProviderMatchID, ev.Snapshot)
+	switch {
+	case errors.Is(err, store.ErrInvalid):
+		writeError(w, http.StatusBadRequest, err.Error())
+	case errors.Is(err, store.ErrUnknownMatch):
+		writeError(w, http.StatusUnprocessableEntity, err.Error())
+	case err != nil:
+		internalError(w, err)
+	default:
+		writeJSON(w, http.StatusOK, res)
+	}
+}
+
+func (s *server) score(w http.ResponseWriter, r *http.Request) {
+	sc, err := s.store.Score(r.Context(), r.PathValue("id"), s.primary)
+	switch {
+	case errors.Is(err, store.ErrUnknownMatch):
+		writeError(w, http.StatusNotFound, "match not found")
+	case err != nil:
+		internalError(w, err)
+	default:
+		writeJSON(w, http.StatusOK, sc)
+	}
+}
+
+func writeJSON(w http.ResponseWriter, status int, v any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	json.NewEncoder(w).Encode(v)
+}
+
+func writeError(w http.ResponseWriter, status int, msg string) {
+	writeJSON(w, status, map[string]string{"error": msg})
+}
+
+func internalError(w http.ResponseWriter, err error) {
+	log.Printf("internal error: %v", err)
+	writeError(w, http.StatusInternalServerError, "internal error")
+}

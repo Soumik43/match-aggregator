@@ -238,7 +238,7 @@ The `200` body says what happened to each part, which also makes the worked exam
 
 ```json
 {"deliveryId":"d5","duplicate":false,"snapshotApplied":false,"commentaryApplied":true}
-{"deliveryId":"d2","duplicate":true}
+{"deliveryId":"d2","duplicate":true,"snapshotApplied":false,"commentaryApplied":false}
 ```
 
 ### Crashing around the acknowledgement

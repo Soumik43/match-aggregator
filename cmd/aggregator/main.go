@@ -8,18 +8,29 @@ import (
 	"os/signal"
 	"syscall"
 	"time"
+
+	"github.com/soumik43/match-aggregator/internal/server"
+	"github.com/soumik43/match-aggregator/internal/store"
 )
 
 func main() {
 	addr := flag.String("addr", ":8080", "HTTP listen address")
+	dbPath := flag.String("db", "aggregator.db", "SQLite database file")
+	primary := flag.String("primary", "provider-a", "provider that serves the match whenever it has data")
 	flag.Parse()
+
+	st, err := store.Open(*dbPath)
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer st.Close()
 
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
 	srv := &http.Server{
 		Addr:              *addr,
-		Handler:           http.NewServeMux(),
+		Handler:           server.New(st, *primary),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 

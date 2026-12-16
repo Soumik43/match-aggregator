@@ -2,5 +2,9 @@ services:
   aggregator:
     build: .
     image: match-aggregator
-    command: ["aggregator", "-addr", ":8080"]
+    command: ["aggregator", "-addr", ":8080", "-db", "/data/aggregator.db"]
     ports: ["8080:8080"]
+    volumes: ["data:/data"]
+
+volumes:
+  data:

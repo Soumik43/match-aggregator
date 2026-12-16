@@ -322,6 +322,49 @@ Considered and rejected:
 
 Not built: automatic failover. Switch to the secondary only when the primary has not updated for, say, 30 s while the secondary has, and switch back only after the primary has been healthy for a while, so it does not flap. It depends on whether a provider is alive, not on its values, so corrections and typos cannot trigger it. Switching to a lagging secondary can make the score step backwards once.
 
+## Read API
+
+The spec's suggested routes, unchanged:
+
+| Route | Returns |
+|---|---|
+| `GET /matches` | Every known match as a summary: id, status, source, score or `null` |
+| `GET /matches/{id}` | One match summary |
+| `GET /matches/{id}/score` | Status, innings, runs, wickets, overs as flat fields |
+| `GET /matches/{id}/commentary` | One entry per ball, ascending by `sequence`, newest applied revision |
+
+- **Precedence** is applied to every response, and `source` names the provider. On the per-match routes, `?provider=provider-a` or `?provider=provider-b` overrides it. This is an inspection aid: in the full demo A always has data, so B's stored state would otherwise never be visible.
+- **Times.** `asOf` is the provider's timestamp, shown and never compared. `receivedAt` is our clock. The gap between them is the ingestion lag.
+- **Commentary** returns the full list with each ball's `revision`, so a client can see a correction. There is no pagination at about 500 balls per match. A cursor by sequence would also break if the source ever switched, since sequences are per provider.
+- **One read transaction per request** on the reader pool, so the source choice and the data come from the same moment, even if A's first message lands mid-request.
+
+| Situation | Response |
+|---|---|
+| Unknown match id | `404 {"error":"match not found"}` |
+| Known match, no snapshot yet | `200` with `"status":"scheduled"` and a `null` score |
+| Known match, no balls yet | `200` with `"items": []` |
+| Database error | `500 {"error":"..."}` |
+
+`404` only ever means "wrong id", never "not yet", so a client polling before the match starts gets `200 scheduled`. Reporting a match with no snapshot as `scheduled` is an assumption.
+
+## Caching
+
+Nothing is cached. A read is an indexed lookup on a local file that takes microseconds, and WAL lets reads run alongside writes. For one match, a cache would only add ways to serve stale data.
+
+For heavy read traffic, in order of effort:
+
+1. **HTTP validators.** An `ETag` from `(source, seq, rev)` lets polling clients get `304 Not Modified` instead of the full body.
+2. **A CDN with a 1 s TTL.** Every client wants the same few bytes, and the CDN merges simultaneous misses into one origin request. The origin sees about one request per second per edge location, whatever the client count, at the cost of at most 1 s of staleness.
+3. **A write-through read model.** After each commit, recompute the match's served view (precedence applied) and write it to a shared cache such as Redis. Stateless read servers serve only from the cache. The database stays the source of truth and rebuilds the cache if it is lost.
+4. **Push instead of polling.** The same after-commit event feeds Server-Sent Events or WebSockets, so clients stop polling altogether.
+
+Rules for the write-through cache:
+
+- **Database first, cache second.** Updating the cache first would show clients a score that a failed commit or a crash never stored.
+- **Guard the cache with a per-match version,** bumped in every write transaction, and set the cache only when the version is newer. Writers can finish out of order: writer 1 commits `(5,1)`, writer 2 commits `(6,1)` and sets the cache, then writer 1's late cache write would put `(5,1)` back. This is the same race as in Concurrency.
+- **A TTL is only a safety net.** A TTL bounds staleness, not ball frequency. A 60 s TTL alone would show a score up to a minute old, and corrections and status changes arrive at any time. Write-through keeps the cache current, so the TTL matters only if an update is lost.
+- **The cache must be shared, not in-process.** On one machine the database is not the limit; the HTTP serving capacity of one process is. Scaling reads means many read servers, and per-process caches would each need every write broadcast to them.
+
 ## First bottleneck
 
 The durable write. Every commit waits for one WAL fsync while holding SQLite's single write lock, so commits per second are bounded by the disk's fsync rate. Lookups are O(log n) index reads and are not the limit.
@@ -333,3 +376,5 @@ All matches share one write lock. In order of effort:
 1. **Group commit:** batch several messages into one transaction, so one fsync covers many, and acknowledge them after it commits.
 2. **One SQLite file per match,** so matches never share a lock.
 3. **Postgres,** for row-level locking and several aggregator instances, with the same SQL.
+
+Reads scale separately, through the steps in Caching: validators, a short-TTL CDN, a write-through shared cache, and push to clients.
